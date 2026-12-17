@@ -1,0 +1,11 @@
+# Private photos, portraits and generated prints never belong in the repo
+photos/
+target/
+output/
+.cache/
+node_modules/
+.env
+.env.*
+.context-state.md
+*.log
+.DS_Store

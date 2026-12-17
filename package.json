@@ -1,0 +1,32 @@
+{
+  "name": "photomosaic",
+  "version": "1.0.0",
+  "description": "Print-ready photomosaic generator: turn a portrait into a 40 x 50 cm, 300 DPI mosaic from a photo library",
+  "type": "module",
+  "scripts": {
+    "synology": "node scripts/synology-pull.mjs",
+    "google": "node scripts/google-pull.mjs",
+    "prepare-tiles": "node scripts/prepare-tiles.mjs",
+    "build": "node scripts/build-mosaic.mjs",
+    "add-text": "node scripts/add-text.mjs"
+  },
+  "keywords": [
+    "photomosaic",
+    "photography",
+    "print",
+    "sharp",
+    "synology",
+    "google-photos"
+  ],
+  "author": "Marcus Ball",
+  "license": "MIT",
+  "homepage": "https://mosaic.marcusball.nz",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/teihoata/photomosaic.git"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1",
+    "sharp": "^0.35.6"
+  }
+}
