@@ -8,6 +8,16 @@ Turn a portrait into a print-ready photomosaic from your own photo library.
 
 Everything runs locally on your machine. No API keys, accounts or cloud services are needed for the core mosaic; the optional Synology and Google Photos scripts only read your own libraries.
 
+## Browser studio (no install)
+
+Prefer not to use the command line? Open **https://mosaic.marcusball.nz/** — the studio in `web/` runs the same core pipeline entirely in your browser:
+
+- Drop in a portrait and photos (files, folders, or `.zip` archives such as a Google Photos download), or click **Try the demo** first.
+- Tile preparation (square face-friendly crop, 64-bit dHash dedupe, 3 × 3 CIELAB signatures), colour matching, branch fairness, tile tint and portrait blend all happen on your device. Nothing is uploaded.
+- Tune tiles per row, portrait blend, tint and framing with a live preview, then export the 40 × 50 cm @ 300 DPI JPEG (with 300 DPI density metadata), web preview, 1:1 close-up and blend comparison strip.
+
+The browser version is static HTML/CSS/ES modules with no build step or runtime dependencies; serve `web/` locally with `python3 -m http.server 5173 --directory web`. It needs a modern browser with ES modules, Canvas, Web Workers and `createImageBitmap`. HEIC support depends on the browser; JPEG/PNG/WebP work everywhere. The full 300 DPI export is best on a desktop browser. The CLI remains the way to pull directly from Synology Photos or a Google Photos shared album.
+
 ## What it does
 
 - **Synology Photos (optional):** signs in over your LAN, lists recognised people in Personal and/or Shared Space, lets you pick people, and downloads their photos into `photos/synology/`.

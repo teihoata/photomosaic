@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaic — a print-ready photomosaic from your photos, in your browser</title>
+<meta name="description" content="Mosaic turns a portrait into a print-ready photomosaic made of thousands of your own photos. Everything runs privately in your browser: prepare tiles, match by colour, blend and export 40 × 50 cm at 300 DPI.">
+<meta name="theme-color" content="#f6f1e7">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23f6f1e7'/%3E%3Crect x='8' y='8' width='22' height='22' fill='%23a8441f'/%3E%3Crect x='34' y='8' width='22' height='22' fill='%231d1b18' opacity='.45'/%3E%3Crect x='8' y='34' width='22' height='22' fill='%231d1b18' opacity='.3'/%3E%3Crect x='34' y='34' width='22' height='22' fill='%23a8441f' opacity='.65'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <span class="mark">Mosaic</span>
+    <nav class="label" aria-label="Links">
+      <a href="https://github.com/teihoata/photomosaic" rel="noopener">Open source on GitHub ↗</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://marcusball.nz">marcusball.nz ↗</a>
+    </nav>
+  </header>
+
+  <section class="intro">
+    <p class="label"><b>No. 01</b> &nbsp;·&nbsp; Photomosaic, for print &nbsp;·&nbsp; runs in your browser</p>
+    <h1>One portrait, made of <em>thousands</em> of small photos.</h1>
+    <p class="lede">Gather your family photos, choose a portrait to recreate, and Mosaic matches each patch of the picture to a photo by colour. The result is a print-ready image that reads as one face from across the room, and as a family archive up close.</p>
+  </section>
+
+  <section class="studio" aria-label="Photomosaic studio">
+    <div class="stagecol">
+      <figure class="frame">
+        <div class="matte">
+          <div class="canvas-wrap">
+            <canvas id="previewCanvas" width="960" height="1200" tabindex="0" role="img" aria-label="Photomosaic preview"></canvas>
+            <div id="previewPlaceholder" class="placeholder">
+              <span class="placeholder-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+              <p class="placeholder-text">Add a portrait and some photos, or try the demo.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption class="museum">
+          <span id="previewCaption"><i>Your mosaic</i>, preview.</span>
+          <span id="previewMeta"></span>
+          <span class="stage-actions"><button type="button" id="showTargetBtn" aria-pressed="false" disabled>Show target</button></span>
+        </figcaption>
+        <p id="previewStatus" class="preview-status" aria-live="polite">Add a portrait and some photos to begin.</p>
+      </figure>
+    </div>
+
+    <div class="panel">
+      <p class="label">Studio</p>
+      <h2>Make your own.</h2>
+      <p class="hint privacy">Everything happens in this browser tab. Your photos are never uploaded.</p>
+
+      <div class="step">
+        <div class="step-head"><span class="num" aria-hidden="true">1</span><h3>Portrait</h3></div>
+        <div id="targetBox" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop the portrait to recreate">
+          <canvas id="targetThumb" width="96" height="120" aria-hidden="true" hidden></canvas>
+          <div class="dz-copy">
+            <strong id="targetName">Choose the portrait to recreate</strong>
+            <span id="targetMeta">JPEG, PNG or WebP — dropped here or picked below</span>
+          </div>
+        </div>
+        <input type="file" id="targetInput" accept="image/*" hidden>
+        <div class="btns"><button type="button" id="chooseTargetBtn">Choose portrait</button></div>
+      </div>
+
+      <div class="step">
+        <div class="step-head"><span class="num" aria-hidden="true">2</span><h3>Photo library</h3></div>
+        <div id="sourceBox" class="dropzone" tabindex="0" role="button" aria-label="Drop photos, folders or zip files here, or choose photos">
+          <div class="dz-copy">
+            <strong>Drop photos, folders or .zip files here</strong>
+            <span>or choose below — JPEG, PNG, WebP, HEIC, .zip; duplicates removed automatically</span>
+          </div>
+        </div>
+        <input type="file" id="sourceInput" accept="image/*,.zip,application/zip" multiple hidden>
+        <input type="file" id="folderInput" webkitdirectory multiple hidden>
+        <div class="btns">
+          <button type="button" id="choosePhotosBtn">Choose photos</button>
+          <button type="button" id="chooseFolderBtn">Choose folder</button>
+          <button type="button" id="demoBtn">Try the demo</button>
+          <button type="button" id="clearLibBtn" class="ghost" disabled>Clear photos</button>
+        </div>
+        <div id="prepWrap" class="progress-wrap" hidden>
+          <div class="progress-row"><span id="prepStatus" aria-live="polite"></span><button type="button" id="cancelPrepBtn" class="linkbtn">Cancel</button></div>
+          <progress id="prepProgress" max="100" value="0"></progress>
+        </div>
+        <div id="libraryStats" class="library-stats" hidden></div>
+      </div>
+
+      <div class="step">
+        <div class="step-head"><span class="num" aria-hidden="true">3</span><h3>Tuning</h3></div>
+        <div class="ctrl">
+          <div class="row">
+            <label for="colsRange">Tiles per row</label>
+            <output id="colsOut" for="colsRange">40</output>
+          </div>
+          <input type="range" id="colsRange" min="16" max="72" value="40" step="1">
+          <span id="tilesHint" class="sub">40 × 50 = 2,000 tiles (1.00 cm each at print size)</span>
+        </div>
+        <div class="ctrl">
+          <div class="row">
+            <label for="blendRange">Portrait blend</label>
+            <output id="blendOut" for="blendRange">44%</output>
+          </div>
+          <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01">
+          <span class="sub">How much of the portrait’s own detail shows through the tiles.</span>
+        </div>
+        <div class="ctrl">
+          <div class="row">
+            <label for="tintRange">Tile tint</label>
+            <output id="tintOut" for="tintRange">45%</output>
+          </div>
+          <input type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01">
+          <span class="sub">Gently shifts each tile’s mean colour toward its patch of the portrait.</span>
+        </div>
+        <div class="ctrl">
+          <div class="ctrl-grid">
+            <div>
+              <label for="framingSelect">Portrait framing</label>
+              <select id="framingSelect">
+                <option value="center" selected>Centre</option>
+                <option value="top">Top / north</option>
+              </select>
+            </div>
+            <label class="check" for="fairCheck">
+              <input type="checkbox" id="fairCheck" checked>
+              <span>Balance photo folders fairly<small>Gives each folder a balanced share when photos are grouped in subfolders.</small></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="step">
+        <div class="step-head"><span class="num" aria-hidden="true">4</span><h3>Print render</h3></div>
+        <p class="hint">40 × 50 cm at 300 DPI · 4724 × 5906 px. Best on a desktop browser with the photos loaded; nothing is uploaded.</p>
+        <div class="btns"><button type="button" id="exportBtn" class="primary" disabled>Render print-ready JPEG</button></div>
+        <div id="exportWrap" class="progress-wrap" hidden>
+          <div class="progress-row"><span id="exportStatus" aria-live="polite"></span></div>
+          <progress id="exportProgress" max="100" value="0"></progress>
+        </div>
+        <p id="exportError" class="error" role="alert" hidden></p>
+        <div id="outputs" class="outputs" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" aria-labelledby="how-h">
+    <p class="label">Process</p>
+    <h2 id="how-h">How it’s made</h2>
+    <ol class="steps">
+      <li><span class="n" aria-hidden="true">1</span><h3>Choose the portrait</h3><p>Pick the target image the mosaic will resolve into. Everything else is chosen to serve it.</p></li>
+      <li><span class="n" aria-hidden="true">2</span><h3>Gather tile photos</h3><p>Choose photos or drop a folder — or .zip archives from a Google Photos download. Folders become optional branches so each branch can get a fair share of the mosaic.</p></li>
+      <li><span class="n" aria-hidden="true">3</span><h3>Prepare the tiles</h3><p>Auto-rotate from EXIF, crop each photo to a square tile biased away from chopping off heads, then de-duplicate burst shots and copies using a 64-bit perceptual dHash. Each survivor is indexed with a 3 × 3 CIELAB colour signature.</p></li>
+      <li><span class="n" aria-hidden="true">4</span><h3>Match by colour</h3><p>Each patch of the portrait is paired with the tile whose signature is closest, balancing usage across photos and branches and avoiding clumping the same photo nearby. A subtle portrait blend and tile tint let the face read clearly from afar.</p></li>
+      <li><span class="n" aria-hidden="true">5</span><h3>Output for print</h3><p>A print-ready JPEG sized for the frame, a web preview for checking the result, a 1:1 close-up to inspect individual tiles, and a portrait-blend comparison strip.</p></li>
+    </ol>
+  </section>
+
+  <section class="block" aria-labelledby="spec-h">
+    <p class="label">Specification</p>
+    <h2 id="spec-h">The finished piece</h2>
+    <table class="spec">
+      <caption class="sr">Print specification</caption>
+      <tbody>
+        <tr><th scope="row">Print size</th><td>40 × 50 cm</td></tr>
+        <tr><th scope="row">Resolution</th><td>300 DPI</td></tr>
+        <tr><th scope="row">Pixel dimensions</th><td>4724 × 5906 px</td></tr>
+        <tr><th scope="row">Frame</th><td>42.4 × 52.4 × 3 cm</td></tr>
+        <tr><th scope="row">Format</th><td>JPEG with 300 DPI density metadata</td></tr>
+        <tr><th scope="row">Also produced</th><td>Web preview; 1:1 close-up; blend comparison strip</td></tr>
+        <tr><th scope="row">Privacy</th><td>All processing happens in your browser; photos never leave your device</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Mosaic is open source under the MIT licence. Read the code and build notes on <a href="https://github.com/teihoata/photomosaic" rel="noopener">GitHub</a>. The command-line tool handles optional Synology Photos and Google Photos imports; this browser studio is the same core pipeline, ported to JavaScript.</p>
+  </section>
+
+  <footer>
+    <span>A project by Marcus Ball</span>
+    <span><a href="https://github.com/teihoata/photomosaic" rel="noopener">GitHub</a> · <a href="https://marcusball.nz">marcusball.nz</a></span>
+  </footer>
+</div>
+</body>
+</html>
