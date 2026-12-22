@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { cellEdges, detectOrientation, gridFor, resolveSize } from "../web/js/print-size.js";
 import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
 import { readZipEntries } from "../web/js/zip.js";
-import { solveMatch } from "../web/js/match.js";
+import { nextBestTile, solveMatch } from "../web/js/match.js";
+import { FIT, cellRect, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "../web/js/viewer.js";
 import { setJpegDpi } from "../web/js/jpeg-dpi.js";
 import { createAlbumClient, extractAlbumLink, pickSize, resolveApiBase } from "../web/js/album.js";
 import { createServer } from "../server/src/node.js";
@@ -199,4 +200,71 @@ test("empty and video-only albums are explained", async () => {
   const listing = (items) => withServer({ fetchImpl: fakeGoogle({ pages: [{ items }] }).fetch }, (o) => createAlbumClient(`${o}/api`).list(SHARE));
   await assert.rejects(listing([]), /no photos in it yet/);
   await assert.rejects(listing([item("v", { video: true })]), /only has videos/);
+});
+
+function greys(tilesCount, cols, rows) {
+  const totalCells = cols * rows;
+  return {
+    tilesCount, totalCells, cols, rows,
+    labs: Float32Array.from({ length: tilesCount * 27 }, (_, i) => (Math.floor(i / 27) * 100) / tilesCount),
+    cellLabs: Float32Array.from({ length: totalCells * 27 }, (_, i) => (Math.floor(i / 27) * 100) / totalCells),
+    groupIdx: Int32Array.from({ length: tilesCount }, (_, i) => (i < 5 ? 0 : 1)),
+    groupCounts: Int32Array.of(5, tilesCount - 5),
+    options: { fair: true },
+  };
+}
+
+test("solver leaves excluded photos out and keeps pinned cells", () => {
+  const input = greys(30, 12, 10);
+  const plain = solveMatch(input);
+  assert.deepEqual(solveMatch({ ...input, excluded: [], pinned: [] }).assigned, plain.assigned);
+  const { assigned, usageCount } = solveMatch({ ...input, excluded: [0, 1, 2, 3, 4, 7], pinned: [[0, 29], [119, 29], [1, 7]] });
+  assert.ok(assigned.every((t) => t > 4 && t !== 7));
+  assert.equal(assigned[0], 29);
+  assert.equal(assigned[119], 29);
+  assert.equal(usageCount.reduce((a, b) => a + b), 120);
+  assert.throws(() => solveMatch({ ...input, excluded: [...Array(30).keys()] }), /No usable photos/);
+});
+
+test("the next-best photo for a cell skips the excluded ones", () => {
+  const input = greys(30, 12, 10);
+  const { assigned, usageCount } = solveMatch(input);
+  const args = { ...input, assigned, usageCount };
+  const first = nextBestTile({ ...args, excluded: [assigned[50]] }, 50);
+  assert.notEqual(first, assigned[50]);
+  const second = nextBestTile({ ...args, excluded: [assigned[50], first] }, 50);
+  assert.ok(second >= 0 && second !== first && second !== assigned[50]);
+  assert.equal(nextBestTile({ ...args, excluded: [...Array(30).keys()] }, 50), -1);
+});
+
+test("zooming keeps the point under the finger, and never leaves the page", () => {
+  const max = maxScale(40);
+  const view = zoomAt(FIT, 4, 0.25, 0.75, max);
+  assert.equal(view.scale, 4);
+  assert.equal(view.x + 0.25 / 4, 0.25);
+  assert.equal(view.y + 0.75 / 4, 0.75);
+  assert.deepEqual(panBy(view, 99, 99, max), { scale: 4, x: 0, y: 0 });
+  assert.deepEqual(panBy(view, -99, -99, max), { scale: 4, x: 0.75, y: 0.75 });
+  assert.deepEqual(zoomAt(view, 0.01, 0.5, 0.5, max), FIT);
+  assert.equal(zoomAt(FIT, 1000, 0, 0, max).scale, max);
+});
+
+test("taps find the right cell, zoomed or inside a border", () => {
+  assert.equal(hitCell(FIT, 0, 0, 40, 50), 0);
+  assert.equal(hitCell(FIT, 0.999, 0.999, 40, 50), 1999);
+  assert.equal(hitCell(FIT, 1, 0.5, 40, 50), -1);
+  assert.equal(hitCell({ scale: 4, x: 0.5, y: 0.5 }, 0, 0, 40, 50), 25 * 40 + 20);
+  const inner = { x: 0.1, y: 0.1, w: 0.8, h: 0.7 };
+  assert.equal(hitCell(FIT, 0.05, 0.5, 10, 10, inner), -1);
+  assert.equal(hitCell(FIT, 0.5, 0.9, 10, 10, inner), -1);
+  assert.equal(hitCell(FIT, 0.11, 0.11, 10, 10, inner), 0);
+  const r = cellRect(57, 10, 10, inner);
+  assert.equal(hitCell(FIT, r.x + r.w / 2, r.y + r.h / 2, 10, 10, inner), 57);
+});
+
+test("only the cells in view are drawn, and a keyboard move scrolls to its cell", () => {
+  assert.deepEqual(visibleCells(FIT, 40, 50), { c0: 0, c1: 39, r0: 0, r1: 49 });
+  assert.deepEqual(visibleCells({ scale: 4, x: 0.5, y: 0 }, 40, 40), { c0: 20, c1: 29, r0: 0, r1: 9 });
+  const moved = reveal({ scale: 4, x: 0, y: 0 }, cellRect(39, 40, 40), 12);
+  assert.deepEqual([moved.x, moved.y], [0.75, 0]);
 });

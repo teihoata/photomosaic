@@ -16,6 +16,55 @@ function mulberry32(seed) {
   };
 }
 
+function colourDistance(cellLabs, cellBase, labs, tileBase) {
+  let sum = 0;
+  for (let i = 0; i < 27; i += 3) {
+    const dL = (cellLabs[cellBase + i] - labs[tileBase + i]) * 1.25;
+    const da = cellLabs[cellBase + i + 1] - labs[tileBase + i + 1];
+    const db = cellLabs[cellBase + i + 2] - labs[tileBase + i + 2];
+    sum += dL * dL + da * da + db * db;
+  }
+  return sum;
+}
+
+/**
+ * The best photo for one cell of a finished mosaic, leaving every other cell
+ * alone. Returns -1 when every photo is excluded.
+ */
+export function nextBestTile({ tilesCount, labs, cellLabs, cols, assigned, usageCount, excluded, options = {} }, cell) {
+  const minDist = options.minDist ?? 9;
+  const usageWeight = options.usageWeight ?? 2200;
+  const skip = new Set(excluded);
+  const row = Math.floor(cell / cols);
+  const col = cell % cols;
+
+  // Penalty for each photo already sitting near this cell.
+  const near = new Map();
+  const reach = Math.floor(minDist);
+  for (let dr = -reach; dr <= reach; dr++) {
+    for (let dc = -reach; dc <= reach; dc++) {
+      const d2 = dr * dr + dc * dc;
+      const c = col + dc;
+      const i = (row + dr) * cols + c;
+      if (!d2 || d2 > minDist * minDist || c < 0 || c >= cols || i < 0 || i >= assigned.length) continue;
+      near.set(assigned[i], (near.get(assigned[i]) ?? 0) + 180000 / d2);
+    }
+  }
+
+  let best = -1;
+  let bestScore = Infinity;
+  for (let t = 0; t < tilesCount; t++) {
+    if (skip.has(t)) continue;
+    const u = usageCount[t];
+    const score = colourDistance(cellLabs, cell * 27, labs, t * 27) + u * usageWeight + u * u * usageWeight * 0.45 + (near.get(t) ?? 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+  return best;
+}
+
 /**
  * @param {object} input
  * @param {number} input.tilesCount
@@ -27,6 +76,8 @@ function mulberry32(seed) {
  * @param {number} input.cols
  * @param {number} input.rows
  * @param {object} input.options - seed, minDist, usageWeight, fair, fairReuse, maxGroupShare
+ * @param {Iterable<number>} [input.excluded] - tile indexes that must not be used
+ * @param {Iterable<[number, number]>} [input.pinned] - [cell, tile] pairs fixed in advance
  * @param {(step: number, total: number) => void} [onProgress]
  */
 export function solveMatch(input, onProgress) {
@@ -34,7 +85,7 @@ export function solveMatch(input, onProgress) {
     tilesCount,
     labs,
     groupIdx,
-    groupCounts,
+    groupCounts: allGroupCounts,
     cellLabs,
     totalCells,
     cols,
@@ -54,6 +105,17 @@ export function solveMatch(input, onProgress) {
   if (rows * cols !== totalCells) {
     throw new Error("Grid dimensions do not match the cell count.");
   }
+
+  const excluded = new Uint8Array(tilesCount);
+  const groupCounts = Array.from(allGroupCounts);
+  let usable = tilesCount;
+  for (const t of input.excluded ?? []) {
+    if (!(t >= 0 && t < tilesCount) || excluded[t]) continue;
+    excluded[t] = 1;
+    usable--;
+    groupCounts[groupIdx[t]]--;
+  }
+  if (!usable) throw new Error("No usable photos to match.");
 
   const groupCount = groupCounts.length;
   const hasMultipleGroups = groupCount > 1;
@@ -83,7 +145,7 @@ export function solveMatch(input, onProgress) {
     let caps = Array.from(groupCounts, (c) => c * reuseLimit);
     let capSum = caps.reduce((a, c) => a + c, 0);
     if (capSum < totalCells) {
-      reuseLimit = Math.max(reuseLimit, Math.ceil(totalCells / Math.max(1, tilesCount)));
+      reuseLimit = Math.max(reuseLimit, Math.ceil(totalCells / Math.max(1, usable)));
       caps = Array.from(groupCounts, (c) => c * reuseLimit);
     }
     let lo = 0;
@@ -133,6 +195,17 @@ export function solveMatch(input, onProgress) {
 
   const reportEvery = Math.max(1, Math.floor(totalCells / 50));
 
+  const place = (cellIdx, t) => {
+    assigned[cellIdx] = t;
+    usageCount[t]++;
+    groupUsage[groupIdx[t]]++;
+    (tilePositions[t] ??= []).push(Math.floor(cellIdx / cols), cellIdx % cols);
+  };
+  // Pinned cells go first, so everything else is balanced around them.
+  for (const [cell, t] of input.pinned ?? []) {
+    if (cell >= 0 && cell < totalCells && t >= 0 && t < tilesCount && !excluded[t] && assigned[cell] < 0) place(cell, t);
+  }
+
   for (let step = 0; step < totalCells; step++) {
     const cellIdx = order[step];
     const row = Math.floor(cellIdx / cols);
@@ -143,19 +216,14 @@ export function solveMatch(input, onProgress) {
     let bestScore = Infinity;
 
     for (let t = 0; t < tilesCount; t++) {
+      if (assigned[cellIdx] >= 0) break;
+      if (excluded[t]) continue;
       if (effectiveReuse > 0 && usageCount[t] >= effectiveMaxReuse) continue;
 
       const gIdx = groupIdx[t];
       if (hasMultipleGroups && fair && groupUsage[gIdx] >= maxTilesByGroup[gIdx]) continue;
 
-      const tileBase = t * 27;
-      let score = 0;
-      for (let i = 0; i < 27; i += 3) {
-        const dL = (cellLabs[cellBase + i] - labs[tileBase + i]) * 1.25;
-        const da = cellLabs[cellBase + i + 1] - labs[tileBase + i + 1];
-        const db = cellLabs[cellBase + i + 2] - labs[tileBase + i + 2];
-        score += dL * dL + da * da + db * db;
-      }
+      let score = colourDistance(cellLabs, cellBase, labs, t * 27);
 
       const u = usageCount[t];
       score += u * usageWeight + u * u * (usageWeight * 0.45);
@@ -183,21 +251,14 @@ export function solveMatch(input, onProgress) {
       }
     }
 
-    if (bestTile === -1) {
-      throw new Error(
-        `Not enough usable photos (${tilesCount.toLocaleString()}) to fill ${totalCells.toLocaleString()} cells. Add more photos or reduce tiles per row.`
-      );
+    if (assigned[cellIdx] < 0) {
+      if (bestTile === -1) {
+        throw new Error(
+          `Not enough usable photos (${usable.toLocaleString()}) to fill ${totalCells.toLocaleString()} cells. Add more photos or reduce tiles per row.`
+        );
+      }
+      place(cellIdx, bestTile);
     }
-
-    assigned[cellIdx] = bestTile;
-    usageCount[bestTile]++;
-    groupUsage[groupIdx[bestTile]]++;
-    let positions = tilePositions[bestTile];
-    if (!positions) {
-      positions = [];
-      tilePositions[bestTile] = positions;
-    }
-    positions.push(row, col);
 
     if (onProgress && (step % reportEvery === 0 || step === totalCells - 1)) {
       onProgress(step + 1, totalCells);

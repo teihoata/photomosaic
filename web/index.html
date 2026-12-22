@@ -112,7 +112,7 @@
       <figure class="frame">
         <div class="matte">
           <div class="canvas-wrap" id="previewFrame">
-            <canvas id="previewCanvas" width="960" height="1200" role="img" aria-label="Mosaic preview"></canvas>
+            <canvas id="previewCanvas" width="960" height="1200" tabindex="0" role="application" aria-label="Mosaic preview"></canvas>
             <div id="previewPlaceholder" class="placeholder">
               <span class="placeholder-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
               <p id="placeholderText" class="placeholder-text">Choose your main photo to begin, or try the demo.</p>
@@ -126,7 +126,16 @@
           <span id="previewMeta"></span>
           <button type="button" id="showTargetBtn" class="small" disabled>Show original</button>
         </figcaption>
+        <div id="viewTools" class="view-tools" hidden>
+          <span class="sub">Zoom in and tap a tile to see its photo.</span>
+          <span class="view-buttons">
+            <button type="button" id="zoomOutBtn" class="small" aria-label="Zoom out">−</button>
+            <button type="button" id="zoomInBtn" class="small" aria-label="Zoom in">+</button>
+            <button type="button" id="zoomFitBtn" class="small">Fit</button>
+          </span>
+        </div>
         <p id="previewStatus" class="preview-status" role="status"></p>
+        <p id="curateNote" class="hint" role="status" hidden></p>
       </figure>
     </div>
 
@@ -234,6 +243,18 @@
     </table>
     <p class="note">Mosaic is open source, so you can <a href="https://github.com/teihoata/photomosaic" rel="noopener">check all of this in the code</a>. It isn't made by or connected with Google.</p>
   </section>
+  <dialog id="tileCard" class="tile-card" aria-labelledby="tileName">
+    <div class="tile-card-body">
+      <img id="tileImage" alt="" width="200" height="200">
+      <h2 id="tileName"></h2>
+      <p id="tileUses" class="sub"></p>
+      <div class="btns">
+        <button type="button" id="swapTileBtn">Use a different photo here</button>
+        <button type="button" id="removeTileBtn">Don't use this photo</button>
+        <button type="button" id="closeCardBtn" class="ghost">Close</button>
+      </div>
+    </div>
+  </dialog>
   </main>
 
   <footer>

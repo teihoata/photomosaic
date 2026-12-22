@@ -6,7 +6,7 @@
 import { rgb3x3ToLabVector } from "./color.js";
 import {
   makeCanvas, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
-  prepareTileImage, gradeTargetImageData, finishFullFrame,
+  prepareTileImage, gradeTargetImageData, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { readZipEntries } from "./zip.js";
 import { makeDemoData } from "./demo.js";
@@ -16,6 +16,9 @@ import {
 import { PRESETS, DEFAULT_PRESET, gridFor, hasOrientation, resolveSize } from "./print-size.js";
 import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, resolveApiBase } from "./album.js";
 import { renderOutputs } from "./export.js";
+import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
+import { attachGestures } from "./gestures.js";
+import { nextBestTile } from "./match.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
@@ -57,6 +60,11 @@ const state = {
   totalSkipped: 0,
   outputUrls: [],
   previewRaf: 0,
+  view: FIT,
+  pins: new Map(), // cell -> { tile, tried } for "Use a different photo here"
+  pinsKey: "",
+  cursor: -1, // tile picked with the keyboard or shown in the card
+  cardCell: -1,
 };
 
 // --- Small helpers ---------------------------------------------------------
@@ -159,6 +167,10 @@ function refreshButtons() {
   els.cancelExportBtn.disabled = !state.exporting || state.exporting.signal.aborted;
   els.showTargetBtn.disabled = busy || !hasCurrentSolution();
   els.showTargetBtn.textContent = state.showTarget ? "Show mosaic" : "Show original";
+  els.viewTools.hidden = !hasCurrentSolution();
+  els.previewCanvas.style.touchAction = state.view.scale > 1 ? "none" : "pan-y";
+  els.previewCanvas.classList.toggle("zoomed", state.view.scale > 1);
+  els.zoomOutBtn.disabled = els.zoomFitBtn.disabled = state.view.scale <= 1;
   els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
@@ -173,6 +185,7 @@ function refreshButtons() {
 
 function updateLibraryStats() {
   const total = state.tiles.length;
+  const unused = hasCurrentSolution() ? state.solved.usage.reduce((n, u) => n + (u === 0), 0) : null;
   els.libraryStats.hidden = total === 0;
   if (total === 0) return;
   let html = `<span class="stat-total">${plural(total, "photo")} ready</span>`;
@@ -181,6 +194,7 @@ function updateLibraryStats() {
       .map((g, i) => `<span class="chip">${escapeHtml(g === DEFAULT_GROUP ? "Your photos" : g)} <b>${num(state.groupCounts[i])}</b></span>`)
       .join("");
   }
+  if (unused !== null) html += `<span class="chip">Unused photos <b>${num(unused)}</b></span>`;
   const notes = [];
   if (state.totalDupes > 0) notes.push(`${plural(state.totalDupes, "duplicate")} removed`);
   if (state.totalSkipped > 0) notes.push(`${plural(state.totalSkipped, "file")} skipped`);
@@ -405,7 +419,8 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
     async (item, i) => {
       const decoded = await decodeImage(await item.load());
       try {
-        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i] };
+        const name = item.album ? "" : basename(item.path);
+        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i], name, album: Boolean(item.album) };
       } finally {
         decoded.close();
       }
@@ -491,6 +506,7 @@ async function addAlbum(text) {
     clearDemo();
     const items = album.photos.map((photo) => ({
       path: "album.webp",
+      album: true,
       group: album.title,
       load: () => albumClient.photo(photo, { signal, onWait }),
     }));
@@ -519,6 +535,7 @@ function clearLibrary() {
   state.totalDupes = 0;
   state.totalSkipped = 0;
   state.isDemo = false;
+  forgetCuration();
   els.previewMeta.textContent = "";
   els.importNote.hidden = true;
   updateLibraryStats();
@@ -637,6 +654,7 @@ function runSolve() {
   const solveKey = currentSolveKey();
   const tileCount = state.tiles.length;
   let worker;
+  let keptCellLabs;
   try {
     const cellLabs = buildCellLabs(cols, rows);
     const labs = new Float32Array(tileCount * 27);
@@ -647,11 +665,13 @@ function runSolve() {
       groupIdx[t] = groupMap.get(tile.group);
     });
     const groupCounts = Int32Array.from(state.groupCounts);
+    keptCellLabs = cellLabs.slice();
+    const pinned = currentPins();
     worker = new Worker(new URL("./solver-worker.js", import.meta.url), { type: "module" });
     state.worker = worker;
     worker.postMessage(
       {
-        tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells, cols, rows,
+        tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells, cols, rows, pinned,
         options: { ...SOLVER_DEFAULTS, fair: state.fair },
       },
       [labs.buffer, groupIdx.buffer, groupCounts.buffer, cellLabs.buffer]
@@ -676,11 +696,14 @@ function runSolve() {
         rows,
         totalCells,
         assigned: msg.assigned,
-        uniqueUsed: msg.uniqueUsed,
-        maxReuse: msg.maxReuse,
+        usage: msg.usageCount,
+        cellLabs: keptCellLabs,
       };
       state.previewCache = null;
+      state.view = clampView(state.view, maxScale(cols));
+      state.cursor = -1;
       renderPreview();
+      updateLibraryStats();
     } else {
       solveFailed(`Couldn't match the photos: ${msg.message}`);
     }
@@ -722,9 +745,49 @@ function renderPreview() {
   if (!hasCurrentSolution()) return;
   const { solved } = state;
   if (!state.previewCache || state.previewCache.solvedId !== solved.id) state.previewCache = buildPreviewFrame(solved);
-  const frame = state.previewCache;
-  const { W, H } = frame;
+  drawPreview();
+  els.previewPlaceholder.hidden = true;
+  els.previewCanvas.setAttribute(
+    "aria-label",
+    state.showTarget
+      ? "Your main photo, cropped to the chosen size"
+      : `Mosaic preview, ${solved.cols} by ${solved.rows} tiles. Arrow keys pick a tile, Enter opens it, plus and minus zoom.`
+  );
+  els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles`;
+  els.previewCaption.innerHTML = state.showTarget ? "<i>Your main photo</i>, cropped to fit." : `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
+  let used = 0;
+  let most = 0;
+  for (const u of solved.usage) {
+    if (u) used++;
+    if (u > most) most = u;
+  }
+  setPreviewStatus(`Preview ready. ${num(used)} of ${plural(state.tiles.length, "photo")} used, up to ${num(most)} times each.`);
+  refreshButtons();
+}
+
+/** The finished preview mosaic at its own size, remade when blend or tint moves. */
+function finishedFrame(frame) {
+  const look = `${state.blend}|${state.tint}`;
+  if (frame.look !== look) {
+    const out = new Uint8ClampedArray(frame.baseClean.data);
+    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.cols, frame.rows, frame.tilePx, state.blend, state.tint);
+    frame.pixels = new ImageData(out, frame.W, frame.H);
+    frame.canvas ??= makeCanvas(frame.W, frame.H);
+    frame.canvas.getContext("2d").putImageData(frame.pixels, 0, 0);
+    frame.look = look;
+    frame.cells = new Map();
+  }
+  return frame;
+}
+
+function drawPreview() {
+  if (!hasCurrentSolution() || !state.previewCache) return;
+  const frame = finishedFrame(state.previewCache);
   const display = els.previewCanvas;
+  const zoomed = !state.showTarget && state.view.scale > 1;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = zoomed ? Math.round(display.clientWidth * dpr) || frame.W : frame.W;
+  const H = zoomed ? Math.round(display.clientHeight * dpr) || frame.H : frame.H;
   if (display.width !== W || display.height !== H) {
     display.width = W;
     display.height = H;
@@ -732,17 +795,298 @@ function renderPreview() {
   const ctx = display.getContext("2d");
   if (state.showTarget) {
     ctx.putImageData(frame.gradedTargetData, 0, 0);
-  } else {
-    const out = new Uint8ClampedArray(frame.baseClean.data);
-    finishFullFrame(out, frame.gradedTargetData.data, W, H, frame.cols, frame.rows, frame.tilePx, state.blend, state.tint);
-    ctx.putImageData(new ImageData(out, W, H), 0, 0);
+    return;
   }
-  els.previewPlaceholder.hidden = true;
-  display.setAttribute("aria-label", state.showTarget ? "Your main photo, cropped to the chosen size" : `Mosaic preview, ${solved.cols} by ${solved.rows} tiles`);
-  els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles`;
-  els.previewCaption.innerHTML = state.showTarget ? "<i>Your main photo</i>, cropped to fit." : `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
-  setPreviewStatus(`Preview ready. ${num(solved.uniqueUsed)} of ${plural(state.tiles.length, "photo")} used, up to ${num(solved.maxReuse)} times each.`);
+  if (!zoomed) ctx.putImageData(frame.pixels, 0, 0);
+  else drawZoomed(ctx, frame, W, H);
+  if (state.cursor >= 0) {
+    const r = cellRect(state.cursor, frame.cols, frame.rows);
+    const { x, y, scale } = state.view;
+    const box = [(r.x - x) * scale * W, (r.y - y) * scale * H, r.w * scale * W, r.h * scale * H];
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#141414";
+    ctx.strokeRect(...box);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.strokeRect(...box);
+  }
+}
+
+/** Visible part of the mosaic, redrawn from the full-size tile photos once tiles are big enough to need it. */
+function drawZoomed(ctx, frame, W, H) {
+  const { view } = state;
+  const { cols, rows, tilePx } = frame;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const size = 1 / view.scale;
+  ctx.drawImage(frame.canvas, view.x * frame.W, view.y * frame.H, size * frame.W, size * frame.H, 0, 0, W, H);
+
+  const cellW = (W * view.scale) / cols;
+  if (cellW < tilePx * 1.2) return;
+  const n = Math.min(TILE_PREP_PX, Math.ceil(cellW / 16) * 16);
+  const { c0, c1, r0, r1 } = visibleCells(view, cols, rows);
+  const { assigned } = state.solved;
+  const started = performance.now();
+  const missing = new Set();
+  let unfinished = false;
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const i = r * cols + c;
+      const key = `${i}|${n}`;
+      let cell = frame.cells.get(key);
+      if (!cell) {
+        const bitmap = tileBitmaps.get(state.tiles[assigned[i]]);
+        if (!bitmap) {
+          missing.add(state.tiles[assigned[i]]);
+          continue;
+        }
+        // Spread the work over frames so a drag stays smooth.
+        if (performance.now() - started > 24) {
+          unfinished = true;
+          continue;
+        }
+        cell = detailCell(bitmap, c, r, cols, rows, n);
+        frame.cells.set(key, cell);
+      }
+      const x = (c / cols - view.x) * view.scale * W;
+      const y = (r / rows - view.y) * view.scale * H;
+      ctx.drawImage(cell, x, y, cellW + 0.5, (H * view.scale) / rows + 0.5);
+    }
+  }
+  if (frame.cells.size > 1500) frame.cells.clear();
+  if (missing.size) loadTileBitmaps([...missing]);
+  else if (unfinished) redrawSoon();
+}
+
+/** One tile finished the way the export finishes it. */
+function detailCell(bitmap, c, r, cols, rows, n) {
+  const tile = makeCanvas(n, n);
+  const mctx = tile.getContext("2d", { willReadFrequently: true });
+  mctx.imageSmoothingQuality = "high";
+  mctx.drawImage(bitmap, 0, 0, n, n);
+  const under = makeCanvas(n, n);
+  const tctx = under.getContext("2d", { willReadFrequently: true });
+  tctx.imageSmoothingQuality = "high";
+  drawCover(tctx, state.target.bitmap, state.target.width, state.target.height, -c * n, -r * n, cols * n, rows * n, state.framing);
+  const mosaic = mctx.getImageData(0, 0, n, n);
+  finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, state.blend, state.tint);
+  mctx.putImageData(mosaic, 0, 0);
+  return tile;
+}
+
+const tileBitmaps = new Map(); // tile -> full-size bitmap, oldest first
+const loadingTiles = new Set();
+
+function loadTileBitmaps(tiles) {
+  for (const tile of tiles) {
+    if (loadingTiles.has(tile)) continue;
+    loadingTiles.add(tile);
+    createImageBitmap(tile.blob)
+      .then((bitmap) => {
+        tileBitmaps.set(tile, bitmap);
+        for (const [old, b] of tileBitmaps) {
+          if (tileBitmaps.size <= 800) break;
+          tileBitmaps.delete(old);
+          closeIfPossible(b);
+        }
+        redrawSoon();
+      })
+      .catch((err) => console.error(err))
+      .finally(() => loadingTiles.delete(tile));
+  }
+}
+
+function redrawSoon() {
+  if (state.previewRaf) return;
+  state.previewRaf = requestAnimationFrame(() => {
+    state.previewRaf = 0;
+    drawPreview();
+  });
+}
+
+// --- Looking closer and curating tiles -------------------------------------
+const canExplore = () => hasCurrentSolution() && !state.showTarget && !isBusy();
+
+/** Returns whether the view moved. */
+function setView(view) {
+  const changed = view.scale !== state.view.scale || view.x !== state.view.x || view.y !== state.view.y;
+  if (!changed) return false;
+  state.view = view;
   refreshButtons();
+  redrawSoon();
+  return true;
+}
+
+function zoomView(factor, u = 0.5, v = 0.5) {
+  if (!canExplore()) return false;
+  return setView(zoomAt(state.view, factor, u, v, maxScale(state.solved.cols)));
+}
+
+function panView(du, dv) {
+  if (!canExplore() || state.view.scale <= 1) return false;
+  return setView(panBy(state.view, du, dv, maxScale(state.solved.cols)));
+}
+
+function onPreviewKey(e) {
+  if (!canExplore()) return;
+  const { cols, rows } = state.solved;
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (move) {
+    const at = state.cursor < 0
+      ? hitCell(state.view, 0.5, 0.5, cols, rows)
+      : Math.min(rows - 1, Math.max(0, Math.floor(state.cursor / cols) + move[1])) * cols +
+        Math.min(cols - 1, Math.max(0, (state.cursor % cols) + move[0]));
+    state.cursor = at;
+    setView(reveal(state.view, cellRect(at, cols, rows), maxScale(cols)));
+    redrawSoon();
+    setPreviewStatus(`Row ${Math.floor(at / cols) + 1}, column ${(at % cols) + 1}: ${tileTitle(state.tiles[state.solved.assigned[at]])}`);
+  } else if (e.key === "Enter" || e.key === " ") {
+    openCard(state.cursor < 0 ? hitCell(state.view, 0.5, 0.5, cols, rows) : state.cursor);
+  } else if (e.key === "+" || e.key === "=") zoomView(1.5);
+  else if (e.key === "-") zoomView(1 / 1.5);
+  else if (e.key === "0") setView(FIT);
+  else return;
+  e.preventDefault();
+}
+
+function tileTitle(tile) {
+  if (tile.album) return `Photo from the album “${tile.group}”`;
+  return tile.name;
+}
+
+function openCard(cell) {
+  if (cell < 0 || !canExplore()) return;
+  state.cardCell = state.cursor = cell;
+  fillCard();
+  redrawSoon();
+  if (!els.tileCard.open) els.tileCard.showModal();
+}
+
+function fillCard() {
+  const tile = state.tiles[state.solved.assigned[state.cardCell]];
+  URL.revokeObjectURL(els.tileImage.src);
+  els.tileImage.src = URL.createObjectURL(tile.blob);
+  els.tileName.textContent = tileTitle(tile);
+  const folder = !tile.album && tile.group !== DEFAULT_GROUP ? `From ${tile.group}. ` : "";
+  const uses = state.solved.usage[state.solved.assigned[state.cardCell]];
+  els.tileUses.textContent = `${folder}Used ${uses === 1 ? "once" : `${num(uses)} times`} in this mosaic.`;
+  els.swapTileBtn.disabled = state.tiles.length < 2;
+}
+
+function pinKey() {
+  const { cols, rows } = grid();
+  return [cols, rows, state.size.widthPx, state.size.heightPx, state.framing, state.targetVersion].join("|");
+}
+
+/** Overrides as [cell, tile index], dropped (and said so) if the picture under them changed. */
+function currentPins() {
+  if (state.pins.size && state.pinsKey !== pinKey()) {
+    showNote(`${plural(state.pins.size, "tile")} you had changed went back to automatic, because the grid or the crop changed.`);
+    state.pins.clear();
+  }
+  const index = new Map(state.tiles.map((t, i) => [t, i]));
+  return [...state.pins].filter(([, pin]) => index.has(pin.tile)).map(([cell, pin]) => [cell, index.get(pin.tile)]);
+}
+
+function showNote(text) {
+  els.curateNote.textContent = text;
+  els.curateNote.hidden = !text;
+}
+
+function swapTile() {
+  const cell = state.cardCell;
+  const { solved } = state;
+  const current = solved.assigned[cell];
+  if (state.pins.size && state.pinsKey !== pinKey()) state.pins.clear();
+  const tried = state.pins.get(cell)?.tried ?? new Set();
+  tried.add(state.tiles[current]);
+  const labs = new Float32Array(state.tiles.length * 27);
+  state.tiles.forEach((tile, t) => labs.set(tile.lab, t * 27));
+  const search = () =>
+    nextBestTile({
+      tilesCount: state.tiles.length, labs, cellLabs: solved.cellLabs, cols: solved.cols, assigned: solved.assigned,
+      usageCount: solved.usage, options: SOLVER_DEFAULTS,
+      excluded: state.tiles.flatMap((tile, t) => (tried.has(tile) ? [t] : [])),
+    }, cell);
+  let next = search();
+  if (next < 0) {
+    // Every photo has had a turn here, so start the round again.
+    tried.clear();
+    tried.add(state.tiles[current]);
+    next = search();
+  }
+  if (next < 0) return;
+  solved.assigned[cell] = next;
+  solved.usage[current]--;
+  solved.usage[next]++;
+  state.pins.set(cell, { tile: state.tiles[next], tried });
+  state.pinsKey = pinKey();
+  solved.id = ++state.solveDoneSeq;
+  state.previewCache = null;
+  clearOutputs();
+  els.exportWrap.hidden = true;
+  renderPreview();
+  updateLibraryStats();
+  fillCard();
+}
+
+function removeTile() {
+  const tile = state.tiles[state.solved.assigned[state.cardCell]];
+  els.tileCard.close();
+  state.tiles.splice(state.tiles.indexOf(tile), 1);
+  closeIfPossible(tile.thumb);
+  closeIfPossible(tileBitmaps.get(tile));
+  tileBitmaps.delete(tile);
+  for (const [cell, pin] of state.pins) if (pin.tile === tile) state.pins.delete(cell);
+  state.tileVersion++;
+  recomputeGroups();
+  state.solved = null;
+  state.previewCache = null;
+  state.cursor = -1;
+  clearOutputs();
+  els.exportWrap.hidden = true;
+  updateLibraryStats();
+  showNote(`Removed ${tile.album ? "that photo" : tile.name}.`);
+  if (state.tiles.length) {
+    scheduleSolve();
+  } else {
+    stopSolve();
+    state.view = FIT;
+    els.previewMeta.textContent = "";
+    refreshPlaceholder();
+    refreshButtons();
+  }
+}
+
+function forgetCuration() {
+  state.pins.clear();
+  state.view = FIT;
+  state.cursor = -1;
+  for (const bitmap of tileBitmaps.values()) closeIfPossible(bitmap);
+  tileBitmaps.clear();
+  showNote("");
+}
+
+function wireViewer() {
+  attachGestures(els.previewCanvas, {
+    pan: panView,
+    zoom: zoomView,
+    tap: (u, v) => canExplore() && openCard(hitCell(state.view, u, v, state.solved.cols, state.solved.rows)),
+    end: () => {},
+  });
+  els.previewCanvas.addEventListener("keydown", onPreviewKey);
+  els.zoomInBtn.addEventListener("click", () => zoomView(1.6));
+  els.zoomOutBtn.addEventListener("click", () => zoomView(1 / 1.6));
+  els.zoomFitBtn.addEventListener("click", () => setView(FIT));
+  els.swapTileBtn.addEventListener("click", swapTile);
+  els.removeTileBtn.addEventListener("click", removeTile);
+  els.closeCardBtn.addEventListener("click", () => els.tileCard.close());
+  els.tileCard.addEventListener("click", (e) => e.target === els.tileCard && els.tileCard.close());
+  els.tileCard.addEventListener("close", () => {
+    els.previewCanvas.focus({ preventScroll: true });
+    redrawSoon();
+  });
+  new ResizeObserver(() => state.view.scale > 1 && redrawSoon()).observe(els.previewCanvas);
 }
 
 // --- Export ----------------------------------------------------------------
@@ -955,6 +1299,8 @@ function wireUi() {
     state.exporting.abort();
     refreshButtons();
   });
+
+  wireViewer();
 
   // Last resort: say so rather than leaving a page that quietly stopped.
   const crashed = () => {
