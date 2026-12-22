@@ -340,6 +340,7 @@ async function runImport(work) {
   state.importing = controller;
   showError(els.sourceError, "");
   els.importNote.hidden = true;
+  setPreviewStatus("");
   refreshButtons();
   try {
     await work(controller.signal);
@@ -493,10 +494,10 @@ async function addAlbum(text) {
       group: album.title,
       load: () => albumClient.photo(photo, { signal, onWait }),
     }));
-    const result = await indexItems(items, { signal, verb: "Loading photo", concurrency: 8 });
+    const result = await indexItems(items, { signal, verb: "Loading photo", concurrency: 16 });
     if (result.added + result.duplicates === 0) throw result.firstError || new Error("None of the album's photos could be loaded.");
-    const notes = [`Loaded ${plural(result.added, "photo")} from “${album.title}”.`];
-    if (result.duplicates) notes.push(`${plural(result.duplicates, "duplicate")} left out.`);
+    const notes = result.added ? [`Loaded ${plural(result.added, "photo")} from “${album.title}”.`] : [];
+    if (result.added && result.duplicates) notes.push(`${plural(result.duplicates, "duplicate")} left out.`);
     if (album.videos) notes.push(`${plural(album.videos, "video")} left out.`);
     if (result.failed) notes.push(`${plural(result.failed, "photo")} couldn't be loaded. Import the album again to retry.`);
     if (album.truncated) notes.push(`Only the first ${num(MAX_ALBUM_PHOTOS)} were used.`);

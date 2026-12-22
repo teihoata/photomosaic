@@ -124,6 +124,8 @@ test("only listed sites may call from a browser", async () => {
   const bad = await get(handler, "/api/health", { origin: "https://evil.example" });
   assert.equal(bad.status, 403);
   assert.equal(bad.headers.get("access-control-allow-origin"), null);
+  assert.equal((await get(handler, "/api/health", { origin: "http://proxy.example" })).status, 200, "same site behind a TLS proxy");
+  assert.equal((await get(handler, "/api/health", { origin: "null" })).status, 403);
   const post = await handler(new Request("https://proxy.example/api/album", { method: "POST" }), "c");
   assert.equal(post.status, 405);
 });

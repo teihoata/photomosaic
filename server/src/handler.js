@@ -19,6 +19,11 @@ export function parseOrigins(value) {
     .filter(Boolean);
 }
 
+/** Hosts only: a proxy in front may turn https into http on the way here. */
+function sameHost(origin, url) {
+  return URL.canParse(origin) && new URL(origin).host === url.host;
+}
+
 /**
  * @param {object} options
  * @param {string[]} options.allowedOrigins other sites allowed to call this one
@@ -30,7 +35,7 @@ export function createHandler({ allowedOrigins, limiters, fetchImpl = (...a) => 
   return async function handle(request, clientId) {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
-    const originOk = !origin || origin === url.origin || allowedOrigins.includes(origin);
+    const originOk = !origin || allowedOrigins.includes(origin) || sameHost(origin, url);
     const base = {
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'",
