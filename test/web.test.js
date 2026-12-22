@@ -6,6 +6,7 @@ import { readZipEntries } from "../web/js/zip.js";
 import { nextBestTile, solveMatch } from "../web/js/match.js";
 import { FIT, cellRect, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "../web/js/viewer.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "../web/js/crop.js";
+import { fitCaption, pageLayout } from "../web/js/layout.js";
 import { drawCover } from "../web/js/imaging.js";
 import { setJpegDpi } from "../web/js/jpeg-dpi.js";
 import { createAlbumClient, extractAlbumLink, pickSize, resolveApiBase } from "../web/js/album.js";
@@ -300,4 +301,44 @@ test("the old framing words still crop as before", () => {
   assert.deepEqual(drawn("start"), [0, 0, 3000, 3000]);
   assert.deepEqual(drawn("end"), [1000, 0, 3000, 3000]);
   assert.deepEqual(drawn("center"), drawn(CENTRED));
+});
+
+test("no border leaves the layout exactly as it was", () => {
+  const size = resolveSize({ preset: "40x50" });
+  const page = pageLayout(size, { style: "none", borderMm: 20 });
+  assert.deepEqual(page.inner, { x: 0, y: 0, w: size.widthPx, h: size.heightPx });
+  assert.equal(page.caption, null);
+  assert.deepEqual(gridFor({ widthPx: page.inner.w, heightPx: page.inner.h }, 40), gridFor(size, 40));
+});
+
+test("border and caption sit on the page, on any size", () => {
+  const a4 = resolveSize({ preset: "a4" });
+  assert.deepEqual(pageLayout(a4, { style: "border", borderMm: 10 }).inner, { x: 118, y: 118, w: 2480 - 236, h: 3508 - 236 });
+  const tiny = resolveSize({ preset: "custom", custom: { w: 300, h: 300, unit: "px" } });
+  const phone = resolveSize({ preset: "phone" });
+  for (const size of [a4, tiny, phone]) {
+    const { inner, caption } = pageLayout(size, { style: "caption", borderMm: 30 });
+    assert.ok(inner.w >= size.widthPx * 0.6 && inner.h >= size.heightPx * 0.6);
+    assert.equal(caption.y, inner.y + inner.h);
+    assert.ok(caption.y + caption.h <= size.heightPx && caption.x + caption.w <= size.widthPx);
+    assert.ok(caption.h >= caption.fontSize * 0.65 * 1.2 * 2 - 1, "two small lines fit");
+  }
+});
+
+test("long captions shrink, then wrap to two lines, then end in an ellipsis", () => {
+  // Every character, emoji included, is half the font size wide.
+  const measure = (text, size) => [...new Intl.Segmenter().segment(text)].length * size * 0.5;
+  const fit = (text, width = 500) => fitCaption(text, width, 100, measure);
+  assert.deepEqual(fit("  "), { fontSize: 100, lines: [] });
+  assert.deepEqual(fit("For Mum"), { fontSize: 100, lines: ["For Mum"] });
+  const shrunk = fit("For Mum, 70 yr");
+  assert.ok(shrunk.fontSize < 100 && shrunk.fontSize >= 65 && shrunk.lines.length === 1);
+  assert.deepEqual(fit("For Mum, seventy years"), { fontSize: 65, lines: ["For Mum,", "seventy years"] });
+  const long = fit("word ".repeat(40));
+  assert.equal(long.lines.length, 2);
+  assert.ok(long.lines[1].endsWith("…"));
+  assert.ok(long.lines.every((l) => measure(l, long.fontSize) <= 500));
+  const emoji = fit("👨‍👩‍👧".repeat(60));
+  assert.ok(emoji.lines.every((l) => !/\u200d(…|$)|^\u200d/u.test(l)), "families are not split");
+  assert.equal(fit("Ma\u0304ori").lines[0], "M\u0101ori");
 });

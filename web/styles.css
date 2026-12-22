@@ -50,6 +50,8 @@ figure.frame{margin:0}
 .view-tools .sub{margin:0}
 .view-buttons{display:flex;gap:.4rem}
 .view-buttons button{min-width:2.6rem}
+#borderWidthField,#captionField{margin-top:.7rem}
+#captionInput{margin-top:.3rem}
 .tile-card{padding:0;border:1px solid var(--rule);background:#fffdf8;color:var(--ink);width:min(22rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem)}
 .tile-card::backdrop{background:rgba(29,27,24,.55)}
 .tile-card-body{padding:1rem}

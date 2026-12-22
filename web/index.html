@@ -184,6 +184,25 @@
           <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01" aria-describedby="blendHint" data-lock>
           <span id="blendHint" class="sub">Higher shows more of your main photo. Lower shows more of the tiles.</span>
         </div>
+        <div class="ctrl">
+          <label for="borderSelect">Border and caption</label>
+          <select id="borderSelect" data-lock>
+            <option value="none" selected>None</option>
+            <option value="border">White border</option>
+            <option value="caption">White border with a caption</option>
+          </select>
+          <div id="borderWidthField" hidden>
+            <div class="row">
+              <label for="borderRange">Border width</label>
+              <output id="borderOut" for="borderRange">10 mm</output>
+            </div>
+            <input type="range" id="borderRange" min="3" max="30" value="10" step="1" data-lock>
+          </div>
+          <div id="captionField" hidden>
+            <label for="captionInput">Caption</label>
+            <input type="text" id="captionInput" maxlength="200" autocomplete="off" placeholder="For Mum, 70 years in 1,200 photos" data-lock>
+          </div>
+        </div>
         <details class="help more">
           <summary>More options</summary>
           <div class="ctrl">

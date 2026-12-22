@@ -20,6 +20,7 @@ import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCell
 import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
+import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
@@ -45,6 +46,9 @@ const state = {
   blend: 0.44,
   tint: 0.45,
   crop: CENTRED,
+  borderStyle: "none",
+  borderMm: DEFAULT_BORDER_MM,
+  caption: "",
   fair: true,
   solved: null,
   solveActive: false,
@@ -109,12 +113,21 @@ function recomputeGroups() {
   state.groupCounts = counts;
 }
 
+const border = () => ({ style: state.borderStyle, borderMm: state.borderMm });
+const layout = () => pageLayout(state.size, border());
+
+/** The mosaic's own size: the page, or what is left inside the border. */
+function mosaicSize() {
+  const { inner } = layout();
+  return { widthPx: inner.w, heightPx: inner.h };
+}
+
 function grid() {
-  return gridFor(state.size, state.detail);
+  return gridFor(mosaicSize(), state.detail);
 }
 
 function currentSolveKey() {
-  const { widthPx, heightPx } = state.size;
+  const { widthPx, heightPx } = mosaicSize();
   return [state.detail, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
 }
 
@@ -123,8 +136,11 @@ function cropKey() {
   return [cx, cy, zoom];
 }
 
-/** The print's width over height. Preview, matching and export all crop to this one shape. */
-const printAspect = () => state.size.widthPx / state.size.heightPx;
+/** The mosaic's width over height. Preview, matching and export all crop to this one shape. */
+const printAspect = () => {
+  const { widthPx, heightPx } = mosaicSize();
+  return widthPx / heightPx;
+};
 
 /** The chosen crop of the main photo, stretched over a destination rectangle. */
 function drawTarget(ctx, dx, dy, dw, dh) {
@@ -234,8 +250,10 @@ function updateLibraryStats() {
 // --- Size and tuning -------------------------------------------------------
 function updateControlLabels() {
   const { cols, rows, total } = grid();
-  const { widthCm, widthPx } = state.size;
-  const each = widthCm ? `${(widthCm / cols).toFixed(1)} cm each` : `${Math.round(widthPx / cols)} px each`;
+  const { widthCm } = state.size;
+  const { widthPx } = mosaicSize();
+  const cm = widthCm && (widthCm * widthPx) / state.size.widthPx;
+  const each = cm ? `${(cm / cols).toFixed(1)} cm each` : `${Math.round(widthPx / cols)} px each`;
   els.detailOut.textContent = String(state.detail);
   els.tilesHint.textContent =
     `${cols} × ${rows} = ${num(total)} tiles, ${each}.` +
@@ -244,6 +262,8 @@ function updateControlLabels() {
   els.tintOut.textContent = `${Math.round(state.tint * 100)}%`;
   els.sizeHint.textContent = state.size.detail;
   els.previewFrame.style.setProperty("--ratio", String(state.size.widthPx / state.size.heightPx));
+  els.borderWidthField.hidden = state.borderStyle === "none";
+  els.captionField.hidden = state.borderStyle !== "caption";
 }
 
 /** Re-read the size controls. Keeps the last good size while a custom one is invalid. */
@@ -773,8 +793,10 @@ function buildPreviewFrame({ id, cols, rows, assigned }) {
 /** The main photo alone, placed as it will print. Works before and during matching. */
 function renderTarget() {
   if (!state.target) return;
+  const page = layout();
   const W = PREVIEW_TARGET_WIDTH;
-  const H = Math.round(W / printAspect());
+  const scale = W / page.width;
+  const H = Math.round(page.height * scale);
   const display = els.previewCanvas;
   if (display.width !== W || display.height !== H) {
     display.width = W;
@@ -782,13 +804,32 @@ function renderTarget() {
   }
   const ctx = display.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingQuality = "high";
-  drawTarget(ctx, 0, 0, W, H);
-  const img = ctx.getImageData(0, 0, W, H);
+  const [x, y, w, h] = [page.inner.x, page.inner.y, page.inner.w, page.inner.h].map((n) => Math.round(n * scale));
+  drawBorder(ctx, page, W, H);
+  drawTarget(ctx, x, y, w, h);
+  const img = ctx.getImageData(x, y, w, h);
   gradeTargetImageData(img.data);
-  ctx.putImageData(img, 0, 0);
+  ctx.putImageData(img, x, y);
   els.previewPlaceholder.hidden = true;
   display.setAttribute("aria-label", "Your main photo in the print frame. Drag or use the arrow keys to move it, plus and minus to zoom, 0 to reset.");
   els.previewCaption.innerHTML = "<i>Your main photo</i>, as it will be cropped.";
+}
+
+/** White page and caption around the mosaic; nothing at all when there is no border. */
+function drawBorder(ctx, page, W, H, view = FIT) {
+  if (page.style === "none") return;
+  ctx.save();
+  ctx.setTransform((W * view.scale) / page.width, 0, 0, (H * view.scale) / page.height, -view.x * view.scale * W, -view.y * view.scale * H);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, page.width, page.height);
+  drawCaption(ctx, page.caption, state.caption);
+  ctx.restore();
+}
+
+/** Where the mosaic sits on the page, as fractions of it. */
+function innerFractions() {
+  const { width, height, inner } = layout();
+  return { x: inner.x / width, y: inner.y / height, w: inner.w / width, h: inner.h / height };
 }
 
 function redrawTargetSoon() {
@@ -882,18 +923,21 @@ function drawPreview() {
   const frame = finishedFrame(state.previewCache);
   const display = els.previewCanvas;
   const zoomed = state.view.scale > 1;
+  const page = layout();
+  const inner = innerFractions();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const W = zoomed ? Math.round(display.clientWidth * dpr) || frame.W : frame.W;
-  const H = zoomed ? Math.round(display.clientHeight * dpr) || frame.H : frame.H;
+  // With a border the canvas is the whole page, at the mosaic's preview scale.
+  const W = zoomed ? Math.round(display.clientWidth * dpr) || frame.W : Math.round(frame.W / inner.w);
+  const H = zoomed ? Math.round(display.clientHeight * dpr) || frame.H : Math.round((W * page.height) / page.width);
   if (display.width !== W || display.height !== H) {
     display.width = W;
     display.height = H;
   }
   const ctx = display.getContext("2d");
-  if (!zoomed) ctx.putImageData(frame.pixels, 0, 0);
-  else drawZoomed(ctx, frame, W, H);
+  if (!zoomed && page.style === "none") ctx.putImageData(frame.pixels, 0, 0);
+  else drawZoomed(ctx, frame, W, H, page, inner);
   if (state.cursor >= 0) {
-    const r = cellRect(state.cursor, frame.cols, frame.rows);
+    const r = cellRect(state.cursor, frame.cols, frame.rows, inner);
     const { x, y, scale } = state.view;
     const box = [(r.x - x) * scale * W, (r.y - y) * scale * H, r.w * scale * W, r.h * scale * H];
     ctx.lineWidth = 4;
@@ -906,18 +950,22 @@ function drawPreview() {
 }
 
 /** Visible part of the mosaic, redrawn from the full-size tile photos once tiles are big enough to need it. */
-function drawZoomed(ctx, frame, W, H) {
+function drawZoomed(ctx, frame, W, H, page, inner) {
   const { view } = state;
   const { cols, rows, tilePx } = frame;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  const size = 1 / view.scale;
-  ctx.drawImage(frame.canvas, view.x * frame.W, view.y * frame.H, size * frame.W, size * frame.H, 0, 0, W, H);
+  // Page fractions to canvas pixels.
+  const px = (x) => (x - view.x) * view.scale * W;
+  const py = (y) => (y - view.y) * view.scale * H;
+  drawBorder(ctx, page, W, H, view);
+  ctx.drawImage(frame.canvas, px(inner.x), py(inner.y), inner.w * view.scale * W, inner.h * view.scale * H);
 
-  const cellW = (W * view.scale) / cols;
+  const cellW = (inner.w * W * view.scale) / cols;
+  const cellH = (inner.h * H * view.scale) / rows;
   if (cellW < tilePx * 1.2) return;
   const n = Math.min(TILE_PREP_PX, Math.ceil(cellW / 16) * 16);
-  const { c0, c1, r0, r1 } = visibleCells(view, cols, rows);
+  const { c0, c1, r0, r1 } = visibleCells(view, cols, rows, inner);
   const { assigned } = state.solved;
   const started = performance.now();
   const missing = new Set();
@@ -941,9 +989,7 @@ function drawZoomed(ctx, frame, W, H) {
         cell = detailCell(bitmap, c, r, cols, rows, n);
         frame.cells.set(key, cell);
       }
-      const x = (c / cols - view.x) * view.scale * W;
-      const y = (r / rows - view.y) * view.scale * H;
-      ctx.drawImage(cell, x, y, cellW + 0.5, (H * view.scale) / rows + 0.5);
+      ctx.drawImage(cell, px(inner.x + (c / cols) * inner.w), py(inner.y + (r / rows) * inner.h), cellW + 0.5, cellH + 0.5);
     }
   }
   if (frame.cells.size > 1500) frame.cells.clear();
@@ -1027,15 +1073,15 @@ function onPreviewKey(e) {
   const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (move) {
     const at = state.cursor < 0
-      ? hitCell(state.view, 0.5, 0.5, cols, rows)
+      ? hitCell(state.view, 0.5, 0.5, cols, rows, innerFractions())
       : Math.min(rows - 1, Math.max(0, Math.floor(state.cursor / cols) + move[1])) * cols +
         Math.min(cols - 1, Math.max(0, (state.cursor % cols) + move[0]));
     state.cursor = at;
-    setView(reveal(state.view, cellRect(at, cols, rows), maxScale(cols)));
+    setView(reveal(state.view, cellRect(at, cols, rows, innerFractions()), maxScale(cols)));
     redrawSoon();
     setPreviewStatus(`Row ${Math.floor(at / cols) + 1}, column ${(at % cols) + 1}: ${tileTitle(state.tiles[state.solved.assigned[at]])}`);
   } else if (e.key === "Enter" || e.key === " ") {
-    openCard(state.cursor < 0 ? hitCell(state.view, 0.5, 0.5, cols, rows) : state.cursor);
+    openCard(state.cursor < 0 ? hitCell(state.view, 0.5, 0.5, cols, rows, innerFractions()) : state.cursor);
   } else if (e.key === "+" || e.key === "=") zoomView(1.5);
   else if (e.key === "-") zoomView(1 / 1.5);
   else if (e.key === "0") setView(FIT);
@@ -1069,13 +1115,13 @@ function fillCard() {
 
 function pinKey() {
   const { cols, rows } = grid();
-  return [cols, rows, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
+  return [cols, rows, mosaicSize().widthPx, mosaicSize().heightPx, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
 }
 
 /** Overrides as [cell, tile index], dropped (and said so) if the picture under them changed. */
 function currentPins() {
   if (state.pins.size && state.pinsKey !== pinKey()) {
-    showNote(`${plural(state.pins.size, "tile")} you had changed went back to automatic, because the grid or the crop changed.`);
+    showNote(`${plural(state.pins.size, "tile")} you had changed went back to automatic, because the grid, print size or crop changed.`);
     state.pins.clear();
   }
   const index = new Map(state.tiles.map((t, i) => [t, i]));
@@ -1165,7 +1211,7 @@ function wireViewer() {
   attachGestures(els.previewCanvas, {
     pan: (du, dv) => (state.showTarget ? dragPhoto(du, dv) : panView(du, dv)),
     zoom: (factor, u, v) => (state.showTarget ? zoomPhoto(factor, u, v) : zoomView(factor, u, v)),
-    tap: (u, v) => canExplore() && openCard(hitCell(state.view, u, v, state.solved.cols, state.solved.rows)),
+    tap: (u, v) => canExplore() && openCard(hitCell(state.view, u, v, state.solved.cols, state.solved.rows, innerFractions())),
     // A wheel has no release, so wait for it to settle.
     end: () => commitCrop(350),
   });
@@ -1188,6 +1234,17 @@ function wireViewer() {
     redrawSoon();
   });
   new ResizeObserver(() => state.view.scale > 1 && redrawSoon()).observe(els.previewCanvas);
+}
+
+/** The border moved: redraw, and match again if the space for the mosaic changed. */
+function frameChanged(delay = 0) {
+  const before = state.solved?.key;
+  clearOutputs();
+  els.exportWrap.hidden = true;
+  updateControlLabels();
+  if (before !== currentSolveKey()) scheduleSolve(delay);
+  renderPreview();
+  refreshButtons();
 }
 
 // --- Export ----------------------------------------------------------------
@@ -1251,6 +1308,8 @@ async function exportFiles() {
       tiles: state.tiles,
       solved: state.solved,
       size: state.size,
+      border: border(),
+      caption: state.caption,
       blend: state.blend,
       tint: state.tint,
       frame: state.previewCache,
@@ -1372,6 +1431,7 @@ function wireUi() {
   els.presetSelect.addEventListener("change", () => {
     state.preset = els.presetSelect.value;
     state.crop = CENTRED;
+    if (PRESETS.find((p) => p.id === state.preset)?.group === "Screen") state.borderStyle = els.borderSelect.value = "none";
     applySize();
   });
   els.orientationSelect.addEventListener("change", () => {
@@ -1380,6 +1440,22 @@ function wireUi() {
     applySize();
   });
   for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", applySize);
+
+  els.borderSelect.addEventListener("change", () => {
+    state.borderStyle = els.borderSelect.value;
+    frameChanged();
+  });
+  els.borderRange.addEventListener("input", () => {
+    state.borderMm = Number(els.borderRange.value);
+    els.borderOut.textContent = `${state.borderMm} mm`;
+    frameChanged(180);
+  });
+  els.captionInput.addEventListener("input", () => {
+    state.caption = els.captionInput.value;
+    clearOutputs();
+    els.exportWrap.hidden = true;
+    renderPreview();
+  });
 
   wireRange(els.detailRange, "detail", () => scheduleSolve(180));
   wireRange(els.blendRange, "blend", requestPreviewRender);
