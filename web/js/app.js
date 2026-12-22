@@ -267,12 +267,11 @@ function updateControlLabels() {
 }
 
 /** Re-read the size controls. Keeps the last good size while a custom one is invalid. */
-function applySize() {
+function applySize(before = currentSolveKey()) {
   const custom = state.preset === "custom";
   els.customSize.hidden = !custom;
   els.dpiField.hidden = els.customUnit.value === "px";
   els.orientationField.hidden = !hasOrientation(state.preset);
-  const before = currentSolveKey();
   try {
     state.size = resolveSize(
       {
@@ -290,6 +289,7 @@ function applySize() {
   }
   updateControlLabels();
   if (currentSolveKey() !== before) scheduleSolve();
+  if (state.showTarget) redrawTargetSoon();
   refreshButtons();
 }
 
@@ -934,7 +934,8 @@ function drawPreview() {
     display.height = H;
   }
   const ctx = display.getContext("2d");
-  if (!zoomed && page.style === "none") ctx.putImageData(frame.pixels, 0, 0);
+  const exact = W === frame.W && H === frame.H;
+  if (!zoomed && page.style === "none" && exact) ctx.putImageData(frame.pixels, 0, 0);
   else drawZoomed(ctx, frame, W, H, page, inner);
   if (state.cursor >= 0) {
     const r = cellRect(state.cursor, frame.cols, frame.rows, inner);
@@ -992,8 +993,17 @@ function drawZoomed(ctx, frame, W, H, page, inner) {
       ctx.drawImage(cell, px(inner.x + (c / cols) * inner.w), py(inner.y + (r / rows) * inner.h), cellW + 0.5, cellH + 0.5);
     }
   }
-  if (frame.cells.size > 1500) frame.cells.clear();
-  if (missing.size) loadTileBitmaps([...missing]);
+  // Only off-screen cells are dropped, or a dense view would redraw forever.
+  if (frame.cells.size > 1500) {
+    for (const key of frame.cells.keys()) {
+      const [i, size] = key.split("|").map(Number);
+      const c = i % cols;
+      const r = Math.floor(i / cols);
+      if (size !== n || c < c0 || c > c1 || r < r0 || r > r1) frame.cells.delete(key);
+    }
+  }
+  // A few at a time, so a big library doesn't decode thousands at once.
+  if (missing.size) loadTileBitmaps([...missing].slice(0, 200));
   else if (unfinished) redrawSoon();
 }
 
@@ -1429,17 +1439,21 @@ function wireUi() {
   els.solveBtn.addEventListener("click", () => (state.solveStopped ? scheduleSolve() : cancelSolve()));
 
   els.presetSelect.addEventListener("change", () => {
+    const before = currentSolveKey();
     state.preset = els.presetSelect.value;
     state.crop = CENTRED;
+    state.cropMoved = false;
     if (PRESETS.find((p) => p.id === state.preset)?.group === "Screen") state.borderStyle = els.borderSelect.value = "none";
-    applySize();
+    applySize(before);
   });
   els.orientationSelect.addEventListener("change", () => {
+    const before = currentSolveKey();
     state.orientation = els.orientationSelect.value;
     state.crop = CENTRED;
-    applySize();
+    state.cropMoved = false;
+    applySize(before);
   });
-  for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", applySize);
+  for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", () => applySize());
 
   els.borderSelect.addEventListener("change", () => {
     state.borderStyle = els.borderSelect.value;
