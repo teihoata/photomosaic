@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { cellEdges, detectOrientation, gridFor, resolveSize } from "../web/js/print-size.js";
 import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
 import { readZipEntries } from "../web/js/zip.js";
-import { solveMatch } from "../web/js/match.js";
+import { nextBestTile, solveMatch } from "../web/js/match.js";
+import { FIT, cellRect, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "../web/js/viewer.js";
+import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "../web/js/crop.js";
+import { fitCaption, pageLayout } from "../web/js/layout.js";
+import { drawCover } from "../web/js/imaging.js";
 import { setJpegDpi } from "../web/js/jpeg-dpi.js";
 import { createAlbumClient, extractAlbumLink, pickSize, resolveApiBase } from "../web/js/album.js";
 import { createServer } from "../server/src/node.js";
@@ -199,4 +203,142 @@ test("empty and video-only albums are explained", async () => {
   const listing = (items) => withServer({ fetchImpl: fakeGoogle({ pages: [{ items }] }).fetch }, (o) => createAlbumClient(`${o}/api`).list(SHARE));
   await assert.rejects(listing([]), /no photos in it yet/);
   await assert.rejects(listing([item("v", { video: true })]), /only has videos/);
+});
+
+function greys(tilesCount, cols, rows) {
+  const totalCells = cols * rows;
+  return {
+    tilesCount, totalCells, cols, rows,
+    labs: Float32Array.from({ length: tilesCount * 27 }, (_, i) => (Math.floor(i / 27) * 100) / tilesCount),
+    cellLabs: Float32Array.from({ length: totalCells * 27 }, (_, i) => (Math.floor(i / 27) * 100) / totalCells),
+    groupIdx: Int32Array.from({ length: tilesCount }, (_, i) => (i < 5 ? 0 : 1)),
+    groupCounts: Int32Array.of(5, tilesCount - 5),
+    options: { fair: true },
+  };
+}
+
+test("solver leaves excluded photos out and keeps pinned cells", () => {
+  const input = greys(30, 12, 10);
+  const plain = solveMatch(input);
+  assert.deepEqual(solveMatch({ ...input, excluded: [], pinned: [] }).assigned, plain.assigned);
+  const { assigned, usageCount } = solveMatch({ ...input, excluded: [0, 1, 2, 3, 4, 7], pinned: [[0, 29], [119, 29], [1, 7]] });
+  assert.ok(assigned.every((t) => t > 4 && t !== 7));
+  assert.equal(assigned[0], 29);
+  assert.equal(assigned[119], 29);
+  assert.equal(usageCount.reduce((a, b) => a + b), 120);
+  assert.throws(() => solveMatch({ ...input, excluded: [...Array(30).keys()] }), /No usable photos/);
+});
+
+test("the next-best photo for a cell skips the excluded ones", () => {
+  const input = greys(30, 12, 10);
+  const { assigned, usageCount } = solveMatch(input);
+  const args = { ...input, assigned, usageCount };
+  const first = nextBestTile({ ...args, excluded: [assigned[50]] }, 50);
+  assert.notEqual(first, assigned[50]);
+  const second = nextBestTile({ ...args, excluded: [assigned[50], first] }, 50);
+  assert.ok(second >= 0 && second !== first && second !== assigned[50]);
+  assert.equal(nextBestTile({ ...args, excluded: [...Array(30).keys()] }, 50), -1);
+});
+
+test("zooming keeps the point under the finger, and never leaves the page", () => {
+  const max = maxScale(40);
+  const view = zoomAt(FIT, 4, 0.25, 0.75, max);
+  assert.equal(view.scale, 4);
+  assert.equal(view.x + 0.25 / 4, 0.25);
+  assert.equal(view.y + 0.75 / 4, 0.75);
+  assert.deepEqual(panBy(view, 99, 99, max), { scale: 4, x: 0, y: 0 });
+  assert.deepEqual(panBy(view, -99, -99, max), { scale: 4, x: 0.75, y: 0.75 });
+  assert.deepEqual(zoomAt(view, 0.01, 0.5, 0.5, max), FIT);
+  assert.equal(zoomAt(FIT, 1000, 0, 0, max).scale, max);
+});
+
+test("taps find the right cell, zoomed or inside a border", () => {
+  assert.equal(hitCell(FIT, 0, 0, 40, 50), 0);
+  assert.equal(hitCell(FIT, 0.999, 0.999, 40, 50), 1999);
+  assert.equal(hitCell(FIT, 1, 0.5, 40, 50), -1);
+  assert.equal(hitCell({ scale: 4, x: 0.5, y: 0.5 }, 0, 0, 40, 50), 25 * 40 + 20);
+  const inner = { x: 0.1, y: 0.1, w: 0.8, h: 0.7 };
+  assert.equal(hitCell(FIT, 0.05, 0.5, 10, 10, inner), -1);
+  assert.equal(hitCell(FIT, 0.5, 0.9, 10, 10, inner), -1);
+  assert.equal(hitCell(FIT, 0.11, 0.11, 10, 10, inner), 0);
+  const r = cellRect(57, 10, 10, inner);
+  assert.equal(hitCell(FIT, r.x + r.w / 2, r.y + r.h / 2, 10, 10, inner), 57);
+});
+
+test("only the cells in view are drawn, and a keyboard move scrolls to its cell", () => {
+  assert.deepEqual(visibleCells(FIT, 40, 50), { c0: 0, c1: 39, r0: 0, r1: 49 });
+  assert.deepEqual(visibleCells({ scale: 4, x: 0.5, y: 0 }, 40, 40), { c0: 20, c1: 29, r0: 0, r1: 9 });
+  const moved = reveal({ scale: 4, x: 0, y: 0 }, cellRect(39, 40, 40), 12);
+  assert.deepEqual([moved.x, moved.y], [0.75, 0]);
+});
+
+test("a crop never shows an empty edge", () => {
+  assert.deepEqual(cropRect(4000, 3000, 1, CENTRED), { x: 500, y: 0, w: 3000, h: 3000 });
+  for (const crop of [{ cx: -5, cy: 9, zoom: 0.1 }, { cx: 2, cy: -1, zoom: 99 }, { cx: 0.9, cy: 0.1, zoom: 2.5 }]) {
+    for (const aspect of [0.46, 0.8, 1, 1.78]) {
+      const r = cropRect(4000, 3000, aspect, crop);
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= 4000.001 && r.y + r.h <= 3000.001, `${aspect} ${JSON.stringify(r)}`);
+      assert.ok(Math.abs(r.w / r.h - aspect) < 1e-9);
+    }
+  }
+  assert.equal(clampCrop({ cx: 0.5, cy: 0.5, zoom: 99 }, 100, 100, 1).zoom, 4);
+});
+
+test("dragging and zooming the photo move the window the right way", () => {
+  const right = dragCrop(CENTRED, 0.1, 0, 4000, 3000, 1);
+  assert.ok(right.cx < 0.5 && right.cy === 0.5, "dragging the photo right shows more of its left");
+  const zoomed = zoomCrop(CENTRED, 2, 0.25, 0.25, 4000, 3000, 1);
+  const r = cropRect(4000, 3000, 1, zoomed);
+  assert.deepEqual([r.x + r.w * 0.25, r.y + r.h * 0.25], [1250, 750]);
+});
+
+test("the old framing words still crop as before", () => {
+  const drawn = (framing) => {
+    let args;
+    drawCover({ drawImage: (...a) => (args = a.slice(1, 5)) }, {}, 4000, 3000, 0, 0, 100, 100, framing);
+    return args;
+  };
+  assert.deepEqual(drawn("start"), [0, 0, 3000, 3000]);
+  assert.deepEqual(drawn("end"), [1000, 0, 3000, 3000]);
+  assert.deepEqual(drawn("center"), drawn(CENTRED));
+});
+
+test("no border leaves the layout exactly as it was", () => {
+  const size = resolveSize({ preset: "40x50" });
+  const page = pageLayout(size, { style: "none", borderMm: 20 });
+  assert.deepEqual(page.inner, { x: 0, y: 0, w: size.widthPx, h: size.heightPx });
+  assert.equal(page.caption, null);
+  assert.deepEqual(gridFor({ widthPx: page.inner.w, heightPx: page.inner.h }, 40), gridFor(size, 40));
+});
+
+test("border and caption sit on the page, on any size", () => {
+  const a4 = resolveSize({ preset: "a4" });
+  assert.deepEqual(pageLayout(a4, { style: "border", borderMm: 10 }).inner, { x: 118, y: 118, w: 2480 - 236, h: 3508 - 236 });
+  const tiny = resolveSize({ preset: "custom", custom: { w: 300, h: 300, unit: "px" } });
+  const phone = resolveSize({ preset: "phone" });
+  for (const size of [a4, tiny, phone]) {
+    const { inner, caption } = pageLayout(size, { style: "caption", borderMm: 30 });
+    assert.ok(inner.w >= size.widthPx * 0.6 && inner.h >= size.heightPx * 0.6);
+    assert.equal(caption.y, inner.y + inner.h);
+    assert.ok(caption.y + caption.h <= size.heightPx && caption.x + caption.w <= size.widthPx);
+    assert.ok(caption.h >= caption.fontSize * 0.65 * 1.2 * 2 - 1, "two small lines fit");
+  }
+});
+
+test("long captions shrink, then wrap to two lines, then end in an ellipsis", () => {
+  // Every character, emoji included, is half the font size wide.
+  const measure = (text, size) => [...new Intl.Segmenter().segment(text)].length * size * 0.5;
+  const fit = (text, width = 500) => fitCaption(text, width, 100, measure);
+  assert.deepEqual(fit("  "), { fontSize: 100, lines: [] });
+  assert.deepEqual(fit("For Mum"), { fontSize: 100, lines: ["For Mum"] });
+  const shrunk = fit("For Mum, 70 yr");
+  assert.ok(shrunk.fontSize < 100 && shrunk.fontSize >= 65 && shrunk.lines.length === 1);
+  assert.deepEqual(fit("For Mum, seventy years"), { fontSize: 65, lines: ["For Mum,", "seventy years"] });
+  const long = fit("word ".repeat(40));
+  assert.equal(long.lines.length, 2);
+  assert.ok(long.lines[1].endsWith("…"));
+  assert.ok(long.lines.every((l) => measure(l, long.fontSize) <= 500));
+  const emoji = fit("👨‍👩‍👧".repeat(60));
+  assert.ok(emoji.lines.every((l) => !/\u200d(…|$)|^\u200d/u.test(l)), "families are not split");
+  assert.equal(fit("Ma\u0304ori").lines[0], "M\u0101ori");
 });

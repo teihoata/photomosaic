@@ -4,6 +4,7 @@ import {
 } from "./imaging.js";
 import { cellEdges } from "./print-size.js";
 import { setJpegDpi } from "./jpeg-dpi.js";
+import { drawCaption, pageLayout } from "./layout.js";
 
 const DECODED_MAX = 320;
 const BLEND_LEVELS = [0.35, 0.44, 0.52, 0.6];
@@ -94,13 +95,16 @@ async function blendStrip(frame, tint, step) {
  *
  * @returns {Promise<{kind:string,blob:Blob,filename:string,label:string}[]>}
  */
-export async function renderOutputs({ target, framing, tiles, solved, size, blend, tint, frame, signal, onProgress }) {
+export async function renderOutputs({ target, crop, tiles, solved, size, border, caption, blend, tint, frame, signal, onProgress }) {
   const step = async (text, pct) => {
     onProgress(text, pct);
     await yieldToBrowser();
     signal.throwIfAborted();
   };
-  const { widthPx: W, heightPx: H } = size;
+  const { widthPx: pageW, heightPx: pageH } = size;
+  const page = pageLayout(size, border);
+  // The mosaic fills the page, or the rectangle inside the border.
+  const { x: left, y: top, w: W, h: H } = page.inner;
   const { cols, rows, assigned } = solved;
   const xs = cellEdges(W, cols);
   const ys = cellEdges(H, rows);
@@ -109,7 +113,11 @@ export async function renderOutputs({ target, framing, tiles, solved, size, blen
 
   try {
     await step("Getting the canvas ready…", 1);
-    full = makeFullCanvas(W, H);
+    full = makeFullCanvas(pageW, pageH);
+    if (page.style !== "none") {
+      full.ctx.fillStyle = "#ffffff";
+      full.ctx.fillRect(0, 0, pageW, pageH);
+    }
 
     for (let r = 0; r < rows; r++) {
       const y = ys[r];
@@ -119,7 +127,7 @@ export async function renderOutputs({ target, framing, tiles, solved, size, blen
 
       const targetRow = makeCanvas(W, h);
       const tctx = smoothContext(targetRow, { willReadFrequently: true });
-      drawCover(tctx, target.bitmap, target.width, target.height, 0, -y, W, H, framing);
+      drawCover(tctx, target.bitmap, target.width, target.height, 0, -y, W, H, crop);
       const tileRow = makeCanvas(W, h);
       const mctx = smoothContext(tileRow, { willReadFrequently: true });
 
@@ -132,12 +140,14 @@ export async function renderOutputs({ target, framing, tiles, solved, size, blen
         finishCellData(tData.data, mData.data, w * h, blend, tint);
         mctx.putImageData(mData, x, 0);
       }
-      full.ctx.drawImage(tileRow, 0, y);
+      full.ctx.drawImage(tileRow, left, top + y);
       release(targetRow);
       release(tileRow);
       decoder.trim();
       await step(`Placing tiles… row ${r + 1} of ${rows}`, 2 + ((r + 1) / rows) * 68);
     }
+
+    drawCaption(full.ctx, page.caption, caption);
 
     const results = [];
     await step("Saving the full-size JPEG. This can take a few seconds…", 72);
@@ -146,12 +156,12 @@ export async function renderOutputs({ target, framing, tiles, solved, size, blen
     results.push({ kind: "print", blob: main, filename: size.filename, label: size.dpi ? `Print file · ${size.detail}` : `Wallpaper · ${size.detail}` });
 
     await step("Saving the preview and close-up…", 84);
-    const scale = Math.min(1, 1400 / Math.max(W, H));
-    const preview = await scaledJpeg(full.canvas, 0, 0, W, H, W * scale, H * scale, 0.92);
+    const scale = Math.min(1, 1400 / Math.max(pageW, pageH));
+    const preview = await scaledJpeg(full.canvas, 0, 0, pageW, pageH, pageW * scale, pageH * scale, 0.92);
     results.push({ kind: "preview", blob: preview.blob, filename: "preview_web.jpg", label: `Small copy for sharing · ${preview.dims}` });
 
-    const crop = Math.min(W, H, Math.round((W / cols) * 8));
-    const closeup = await scaledJpeg(full.canvas, Math.floor((W - crop) / 2), Math.floor((H - crop) * 0.35), crop, crop, crop, crop, 0.95);
+    const side = Math.min(W, H, Math.round((W / cols) * 8));
+    const closeup = await scaledJpeg(full.canvas, left + Math.floor((W - side) / 2), top + Math.floor((H - side) * 0.35), side, side, side, side, 0.95);
     results.push({ kind: "closeup", blob: closeup.blob, filename: "closeup_1to1.jpg", label: `Close-up at full size · ${closeup.dims}` });
 
     if (frame) {
