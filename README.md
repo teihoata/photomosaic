@@ -6,19 +6,98 @@ Turn a portrait into a print-ready photomosaic from your own photo library.
 - **Source:** https://github.com/teihoata/photomosaic
 - **Default print:** 40 × 50 cm at 300 DPI (4724 × 5906 px) — fits a 42.4 × 52.4 × 3 cm frame
 
-Everything runs locally on your machine. No API keys, accounts or cloud services are needed for the core mosaic; the optional Synology and Google Photos scripts only read your own libraries.
+Use it in the browser, or from the command line with Node.js. Photos are processed on your own machine, with no API keys or accounts. The optional Google Photos and Synology imports are the only parts that use the network.
 
 ## Browser studio (no install)
 
-Prefer not to use the command line? Open **https://mosaic.marcusball.nz/** — the studio in `web/` runs the same core pipeline entirely in your browser:
+Open **https://mosaic.marcusball.nz/** and follow three steps:
 
-- Drop in a portrait and photos (files, folders, or `.zip` archives such as a Google Photos download), or click **Try the demo** first.
-- Tile preparation (square face-friendly crop, 64-bit dHash dedupe, 3 × 3 CIELAB signatures), colour matching, branch fairness, tile tint and portrait blend all happen on your device. Nothing is uploaded.
-- Tune tiles per row, portrait blend, tint and framing with a live preview, then export the 40 × 50 cm @ 300 DPI JPEG (with 300 DPI density metadata), web preview, 1:1 close-up and blend comparison strip.
+1. **Choose your main photo.** The mosaic is built to look like this one.
+2. **Add the tile photos.** Paste a Google Photos shared album link, or drop photos, folders or ZIP files. Duplicates are removed.
+3. **Tune and export.** Pick a size, adjust the look with a live preview, and download the file.
 
-The browser version is static HTML/CSS/ES modules with no build step or runtime dependencies; serve `web/` locally with `python3 -m http.server 5173 --directory web`. It needs a modern browser with ES modules, Canvas, Web Workers and `createImageBitmap`. HEIC support depends on the browser; JPEG/PNG/WebP work everywhere. The full 300 DPI export is best on a desktop browser. The CLI remains the way to pull directly from Synology Photos or a Google Photos shared album.
+Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.
 
-## What it does
+The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make.
+
+### Run it locally
+
+```bash
+npm run web     # http://localhost:8787, with album links working
+npm test        # needs no npm install
+```
+
+Any static file server also works (`python3 -m http.server 5173 --directory web`). Without the proxy, the app replaces the album link box with instructions for the Google Photos **Download all** ZIP.
+
+## Shared-album proxy
+
+Google's album pages can't be read by another website's JavaScript, so `server/` holds a small relay with no npm dependencies.
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/health` | `{"ok":true,"service":"mosaic-album-proxy"}` |
+| `GET /api/album?url=<link>&page=<token>` | Album title, photo ids and sizes, and the next page's token |
+| `GET /api/image/<id>?s=320` | One resized WebP (256, 320, 400, 640 or 800 px on the long edge) |
+
+- **Allowlist:** it only contacts `photos.app.goo.gl`, `photos.google.com` and `lh3.googleusercontent.com`, over HTTPS. Redirects are followed by hand and checked at every step. The image route takes an id, never a URL.
+- **Nothing kept:** photos are streamed through, never written to disk, and links are never logged by the proxy. If you put another server in front, check that its access log leaves out `/api/` addresses, because they contain the album link.
+- **Rate limits:** 30 album requests and 1,500 images per visitor per minute. The app waits and carries on if it reaches them.
+- **Small downloads:** a 320 px WebP is about 30 KB. Photos aren't cropped by Google (`-c`), so the app's own crop can keep heads in the tile.
+
+Google offers no official way to read someone's shared album, so this uses the same request as Google's public album page. **Google can change it without warning.** If that happens the app says so and points to the ZIP route, which doesn't depend on it.
+
+### Deploy
+
+`web/config.js` tells the app where the proxy is. The default, `albumApi: "auto"`, looks for `/api` on the same site.
+
+**Option A: Docker, for example on a Synology.** One container serves the site and the proxy together:
+
+```bash
+docker compose -f server/docker-compose.yml up -d --build
+```
+
+Then point your tunnel or reverse proxy at port 8787. `CLIENT_IP_HEADER` names the header that holds the visitor's address, for rate limiting. The compose file sets it to `cf-connecting-ip`, which is right behind Cloudflare. Remove it if visitors can reach the container directly, because they could then fake the header.
+
+**Option B: keep nginx for the site and add only the proxy.** Run the same container on nginx's Docker network as `mosaic`, and give the site its own server block:
+
+```nginx
+server {
+    listen 80;
+    server_name mosaic.marcusball.nz;
+    root /srv/mosaic;
+    location /api/ {
+        access_log off;                 # addresses contain album links
+        resolver 127.0.0.11 valid=30s;  # lets nginx start even if the container is down
+        set $mosaic http://mosaic:8787;
+        proxy_pass $mosaic;
+        proxy_set_header Host $host;
+    }
+    location / { try_files $uri $uri/ =404; }
+}
+```
+
+**Option C: Cloudflare Worker.** The site can stay on any static host:
+
+```bash
+# Set ALLOWED_ORIGINS in server/wrangler.toml to your site's address first
+npx wrangler deploy --config server/wrangler.toml
+```
+
+Set `albumApi` in `web/config.js` to the `https://….workers.dev` address it prints. The free plan's daily request limit applies, and each photo is one request.
+
+After updating a site behind Cloudflare, purge its cache so visitors don't get new HTML with old scripts.
+
+### Google Photos Picker API
+
+Worth adding only if Google closes the shared-album route, or if people ask to pick from private albums. The [Picker API](https://developers.google.com/photos/picker/guides/get-started-picker) is official and lets someone choose photos from their own library, but:
+
+- each person must sign in to Google and grant the `photospicker.mediaitems.readonly` scope;
+- a public app [must be reviewed by Google](https://developers.google.com/photos/overview/configure-your-app) first, or people see an "unverified app" warning;
+- image downloads [need the person's access token](https://developers.google.com/photos/picker/guides/media-items) and their addresses expire after 60 minutes. Google doesn't document browser (CORS) access to them, so expect to need a proxy that handles those tokens.
+
+To add it, supply items shaped like `addAlbum` does in `web/js/app.js`: `{ path, group, load() }`, where `load()` returns the image.
+
+## Command line: what it does
 
 - **Synology Photos (optional):** signs in over your LAN, lists recognised people in Personal and/or Shared Space, lets you pick people, and downloads their photos into `photos/synology/`.
 - **Google Photos (optional):** downloads the images from a shared album link into `photos/google/`.

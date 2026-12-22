@@ -109,7 +109,7 @@ export async function decodeImage(blob) {
   }
 }
 
-/** Cover-crop a source rectangle into a destination rectangle with framing. */
+/** Cover-crop into a destination rectangle. Framing keeps the "start" (top or left), "center" or "end". */
 export function drawCover(ctx, drawable, sw, sh, dx, dy, dw, dh, framing = "center") {
   const srcAspect = sw / sh;
   const dstAspect = dw / dh;
@@ -120,13 +120,13 @@ export function drawCover(ctx, drawable, sw, sh, dx, dy, dw, dh, framing = "cent
   if (srcAspect > dstAspect) {
     cw = sh * dstAspect;
     cx = (sw - cw) / 2;
-    if (framing === "left") cx = 0;
-    else if (framing === "right") cx = sw - cw;
+    if (framing === "start") cx = 0;
+    else if (framing === "end") cx = sw - cw;
   } else {
     ch = sw / dstAspect;
     cy = (sh - ch) / 2;
-    if (framing === "top" || framing === "north") cy = 0;
-    else if (framing === "bottom" || framing === "south") cy = sh - ch;
+    if (framing === "start") cy = 0;
+    else if (framing === "end") cy = sh - ch;
   }
   ctx.drawImage(drawable, cx, cy, cw, ch, dx, dy, dw, dh);
 }

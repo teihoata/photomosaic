@@ -1,52 +1,29 @@
 /**
- * Mosaic web app: everything runs locally in the browser.
- * Photos never leave the device; JPEG/ZIP decoding, tile prep, matching,
- * blending and print export all happen in this tab.
+ * Mosaic web app. Decoding, tile prep, matching, blending and export all run in
+ * this tab, and files from this device never leave it. Only the optional Google
+ * Photos album import uses the network (see album.js).
  */
 import { rgb3x3ToLabVector } from "./color.js";
 import {
-  IMAGE_EXTS,
-  makeCanvas,
-  canvasToBlob,
-  closeIfPossible,
-  yieldToBrowser,
-  decodeImage,
-  drawCover,
-  hammingDistance64,
-  prepareTileImage,
-  gradeTargetImageData,
-  finishCellData,
-  finishFullFrame,
+  makeCanvas, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
+  prepareTileImage, gradeTargetImageData, finishFullFrame,
 } from "./imaging.js";
-import { readZipFiles } from "./zip.js";
-import { setJpegDpi } from "./jpeg-dpi.js";
+import { readZipEntries } from "./zip.js";
 import { makeDemoData } from "./demo.js";
+import {
+  DEFAULT_GROUP, basename, dedupeTiles, findGroupNames, isHeic, isImageItem, isZipItem, runPool,
+} from "./library.js";
+import { PRESETS, DEFAULT_PRESET, gridFor, hasOrientation, resolveSize } from "./print-size.js";
+import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, resolveApiBase } from "./album.js";
+import { renderOutputs } from "./export.js";
 
-// --- Print specification ---------------------------------------------------
-const WIDTH_CM = 40;
-const HEIGHT_CM = 50;
-const DPI = 300;
-const TARGET_W = Math.round((WIDTH_CM / 2.54) * DPI); // 4724
-const TARGET_H = Math.round((HEIGHT_CM / 2.54) * DPI); // 5906
 const TILE_PREP_PX = 200;
-const DEDUPE_THRESHOLD = 5;
 const PREVIEW_TARGET_WIDTH = 960;
+const FEW_PHOTOS = 100;
 const SOLVER_DEFAULTS = { seed: 42, minDist: 9, usageWeight: 2200, fairReuse: 4 };
 
-const $ = (id) => document.getElementById(id);
-
 const els = {};
-for (const id of [
-  "targetInput", "chooseTargetBtn", "targetBox", "targetThumb", "targetName", "targetMeta",
-  "sourceInput", "folderInput", "choosePhotosBtn", "chooseFolderBtn", "demoBtn", "clearLibBtn",
-  "sourceBox", "prepWrap", "prepStatus", "prepProgress", "cancelPrepBtn", "libraryStats",
-  "colsRange", "colsOut", "tilesHint", "blendRange", "blendOut", "tintRange", "tintOut",
-  "framingSelect", "fairCheck", "previewCanvas", "previewPlaceholder", "previewCaption",
-  "previewMeta", "previewStatus", "showTargetBtn", "exportBtn", "exportWrap", "exportStatus",
-  "exportProgress", "exportError", "outputs",
-]) {
-  els[id] = $(id);
-}
+for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
 
 const state = {
   target: null,
@@ -55,23 +32,29 @@ const state = {
   groupNames: [],
   groupCounts: [],
   tileVersion: 0,
-  cols: 40,
+  isDemo: false,
+  preset: DEFAULT_PRESET,
+  orientation: "auto",
+  size: resolveSize({ preset: DEFAULT_PRESET }),
+  sizeOk: true,
+  detail: 40,
   blend: 0.44,
   tint: 0.45,
   framing: "center",
   fair: true,
   solved: null,
   solveActive: false,
+  solveStopped: false,
   solveReq: 0,
   solveTimer: 0,
   worker: null,
   solveDoneSeq: 0,
   previewCache: null,
   showTarget: false,
-  prep: { running: false, cancelled: false },
+  importing: null, // AbortController while photos are being added
+  exporting: null, // AbortController while the full-size file is made
   totalDupes: 0,
   totalSkipped: 0,
-  busyExport: false,
   outputUrls: [],
   previewRaf: 0,
 };
@@ -86,50 +69,15 @@ function escapeHtml(s) {
     .replace(/'/g, "&#39;");
 }
 
-function basename(path) {
-  const p = String(path || "").replace(/\\/g, "/");
-  return p.split("/").filter(Boolean).pop() || "photo.jpg";
-}
-
-function extOf(path) {
-  const b = basename(path);
-  const i = b.lastIndexOf(".");
-  return i >= 0 ? b.slice(i + 1).toLowerCase() : "";
-}
-
-function isZipItem(item) {
-  const e = extOf(item.path || item.file.name);
-  return e === "zip" || (item.file.type && /zip/i.test(item.file.type));
-}
-
-function isImageItem(item) {
-  const e = extOf(item.path || item.file.name);
-  return IMAGE_EXTS.has(e) || (item.file.type && item.file.type.startsWith("image/"));
-}
+const num = (n) => n.toLocaleString("en-NZ");
+const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+const messageOf = (err) => (err && err.message ? err.message : String(err));
+const isBusy = () => Boolean(state.importing || state.exporting);
 
 function formatBytes(n) {
   if (!Number.isFinite(n)) return "";
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function findGroupNames(items) {
-  const dirs = items.map((it) => {
-    const p = String(it.path || it.file.name).replace(/\\/g, "/");
-    const parts = p.split("/");
-    parts.pop();
-    return parts.filter(Boolean);
-  });
-  let stripRoot = null;
-  if (dirs.length > 0 && dirs.every((d) => d.length > 0)) {
-    const first = dirs[0][0];
-    if (dirs.every((d) => d[0] === first)) stripRoot = first;
-  }
-  return items.map((it, idx) => {
-    let d = dirs[idx];
-    if (stripRoot !== null && d[0] === stripRoot) d = d.slice(1);
-    return d.length > 0 ? d[0] : "default";
-  });
 }
 
 function recomputeGroups() {
@@ -150,218 +98,191 @@ function recomputeGroups() {
   state.groupCounts = counts;
 }
 
+function grid() {
+  return gridFor(state.size, state.detail);
+}
+
 function currentSolveKey() {
-  return `${state.cols}|${state.framing}|${state.fair ? 1 : 0}|${state.tileVersion}|${state.targetVersion}`;
+  const { widthPx, heightPx } = state.size;
+  return [state.detail, widthPx, heightPx, state.framing, state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
 }
 
-function currentRows() {
-  return Math.round((state.cols * HEIGHT_CM) / WIDTH_CM);
+function hasCurrentSolution() {
+  return Boolean(state.solved && !state.solveActive && state.solved.key === currentSolveKey());
 }
 
-function ensureInt32(v) {
-  return v instanceof Int32Array ? v : new Int32Array(v);
+// --- Status, errors and buttons --------------------------------------------
+function showError(el, message) {
+  el.textContent = message;
+  el.hidden = !message;
 }
 
-// --- UI status helpers -----------------------------------------------------
-function showPrep(message, pct) {
-  els.prepWrap.hidden = false;
-  els.prepStatus.textContent = message;
-  if (pct != null && Number.isFinite(pct)) {
-    els.prepProgress.value = Math.max(0, Math.min(100, pct));
-  }
-}
-
-function showWorkingPlaceholder(text) {
-  els.previewPlaceholder.hidden = false;
-  const textEl = els.previewPlaceholder.querySelector(".placeholder-text");
-  if (textEl) textEl.textContent = text;
-}
-
-function hidePlaceholder() {
-  els.previewPlaceholder.hidden = true;
-}
-
-function updatePlaceholderNormal() {
-  if (!state.target && state.tiles.length === 0) {
-    showWorkingPlaceholder("Add a portrait and some photos, or try the demo.");
-    return;
-  }
-  if (!state.target) {
-    showWorkingPlaceholder("Add the portrait to recreate.");
-    return;
-  }
-  if (state.tiles.length === 0) {
-    showWorkingPlaceholder("Add family photos — or a folder / .zip — to build the mosaic.");
-    return;
-  }
-  hidePlaceholder();
-}
-
-function updateControlLabels() {
-  els.colsOut.textContent = String(state.cols);
-  const rows = currentRows();
-  const total = state.cols * rows;
-  const cmPerTile = WIDTH_CM / state.cols;
-  els.tilesHint.textContent = `${state.cols} × ${rows} = ${total.toLocaleString("en-NZ")} tiles (${cmPerTile.toFixed(2)} cm each at print size)`;
-  els.blendOut.textContent = `${Math.round(state.blend * 100)}%`;
-  els.tintOut.textContent = `${Math.round(state.tint * 100)}%`;
-}
-
+/** Announced to screen readers, so only used for real changes, not ticks. */
 function setPreviewStatus(text) {
   els.previewStatus.textContent = text;
 }
 
-function canExport() {
-  return (
-    !state.busyExport &&
-    !state.prep.running &&
-    !state.solveActive &&
-    state.target &&
-    state.tiles.length > 0 &&
-    state.solved &&
-    state.solved.key === currentSolveKey()
-  );
+function showPrep(message, pct = null) {
+  els.prepWrap.hidden = false;
+  els.prepStatus.textContent = message;
+  if (pct === null) els.prepProgress.removeAttribute("value");
+  else els.prepProgress.value = pct;
+}
+
+/** The panel over the preview: what's missing, or matching progress. */
+function showPlaceholder(text, { pct = null, action = "" } = {}) {
+  els.previewPlaceholder.hidden = false;
+  els.placeholderText.textContent = text;
+  els.solveProgress.hidden = pct === null;
+  if (pct !== null) els.solveProgress.value = pct;
+  els.solveBtn.hidden = !action;
+  els.solveBtn.textContent = action;
+}
+
+function nextStepText() {
+  if (!state.target && state.tiles.length === 0) return "Choose your main photo to begin, or try the demo.";
+  if (!state.target) return "Now choose your main photo.";
+  return "Now add the photos that will become the tiles.";
+}
+
+function refreshPlaceholder() {
+  if (state.target && state.tiles.length > 0) return;
+  showPlaceholder(nextStepText());
+  setPreviewStatus("");
 }
 
 function refreshButtons() {
-  const busyPrep = state.prep.running;
-  const busyExp = state.busyExport;
-  const lock = busyPrep || busyExp;
-
-  els.chooseTargetBtn.disabled = lock;
-  els.choosePhotosBtn.disabled = lock;
-  els.chooseFolderBtn.disabled = lock;
-  els.demoBtn.disabled = lock;
-  els.clearLibBtn.disabled = lock || state.tiles.length === 0;
-  els.cancelPrepBtn.hidden = !busyPrep;
-  els.cancelPrepBtn.disabled = !busyPrep || state.prep.cancelled;
-
-  els.colsRange.disabled = lock;
-  els.blendRange.disabled = lock;
-  els.tintRange.disabled = lock;
-  els.framingSelect.disabled = lock;
-  els.fairCheck.disabled = lock;
-
-  els.showTargetBtn.disabled =
-    !state.solved || state.solved.key !== currentSolveKey() || busyExp || busyPrep;
-  els.showTargetBtn.textContent = state.showTarget ? "Show mosaic" : "Show target";
-  els.showTargetBtn.setAttribute("aria-pressed", state.showTarget ? "true" : "false");
-
-  els.exportBtn.disabled = !canExport();
+  const busy = isBusy();
+  for (const el of document.querySelectorAll("[data-lock]")) el.disabled = busy;
+  els.clearLibBtn.disabled = busy || state.tiles.length === 0;
+  els.cancelPrepBtn.disabled = !state.importing || state.importing.signal.aborted;
+  els.cancelExportBtn.disabled = !state.exporting || state.exporting.signal.aborted;
+  els.showTargetBtn.disabled = busy || !hasCurrentSolution();
+  els.showTargetBtn.textContent = state.showTarget ? "Show mosaic" : "Show original";
+  els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
+  els.exportHint.hidden = !els.exportBtn.disabled || busy;
+  els.exportHint.textContent = !state.sizeOk
+    ? "Fix the custom size above first."
+    : state.target && state.tiles.length > 0
+      ? "Ready once the preview has finished."
+      : nextStepText();
+  els.step1.classList.toggle("done", Boolean(state.target));
+  els.step2.classList.toggle("done", state.tiles.length > 0);
+  els.studio.classList.toggle("empty", !state.target && state.tiles.length === 0);
 }
 
 function updateLibraryStats() {
   const total = state.tiles.length;
-  if (total === 0) {
-    els.libraryStats.hidden = true;
-    els.libraryStats.innerHTML = "";
-    return;
-  }
-  els.libraryStats.hidden = false;
-  let html = `<span class="stat-total">${total.toLocaleString("en-NZ")} unique tile${total === 1 ? "" : "s"}</span>`;
+  els.libraryStats.hidden = total === 0;
+  if (total === 0) return;
+  let html = `<span class="stat-total">${plural(total, "photo")} ready</span>`;
   if (state.groupNames.length > 1) {
     html += state.groupNames
-      .map(
-        (g, i) =>
-          `<span class="chip" title="${escapeHtml(g)}">${escapeHtml(g)} <b>${state.groupCounts[i].toLocaleString("en-NZ")}</b></span>`
-      )
+      .map((g, i) => `<span class="chip">${escapeHtml(g === DEFAULT_GROUP ? "Your photos" : g)} <b>${num(state.groupCounts[i])}</b></span>`)
       .join("");
   }
   const notes = [];
-  if (state.totalDupes > 0)
-    notes.push(`${state.totalDupes.toLocaleString("en-NZ")} duplicate${state.totalDupes === 1 ? "" : "s"} removed`);
-  if (state.totalSkipped > 0)
-    notes.push(`${state.totalSkipped.toLocaleString("en-NZ")} unsupported or unreadable skipped`);
+  if (state.totalDupes > 0) notes.push(`${plural(state.totalDupes, "duplicate")} removed`);
+  if (state.totalSkipped > 0) notes.push(`${plural(state.totalSkipped, "file")} skipped`);
+  if (total < FEW_PHOTOS) notes.push("Photos will repeat a lot. 200 or more looks best.");
   if (notes.length) html += `<span class="stat-note">${notes.join(" · ")}</span>`;
   els.libraryStats.innerHTML = html;
 }
 
-// --- Target portrait -------------------------------------------------------
-function drawTargetThumb() {
-  const c = els.targetThumb;
-  if (!state.target) {
-    c.hidden = true;
-    return;
-  }
-  c.hidden = false;
-  c.width = 96;
-  c.height = 120;
-  const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, 96, 120);
-  ctx.fillStyle = "#efe8da";
-  ctx.fillRect(0, 0, 96, 120);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, 96, 120, "center");
+// --- Size and tuning -------------------------------------------------------
+function updateControlLabels() {
+  const { cols, rows, total } = grid();
+  const { widthCm, widthPx } = state.size;
+  const each = widthCm ? `${(widthCm / cols).toFixed(1)} cm each` : `${Math.round(widthPx / cols)} px each`;
+  els.detailOut.textContent = String(state.detail);
+  els.tilesHint.textContent =
+    `${cols} × ${rows} = ${num(total)} tiles, ${each}.` +
+    (widthPx / cols > TILE_PREP_PX * 1.3 ? " Tiles this big will look a little soft." : "");
+  els.blendOut.textContent = `${Math.round(state.blend * 100)}%`;
+  els.tintOut.textContent = `${Math.round(state.tint * 100)}%`;
+  els.sizeHint.textContent = state.size.detail;
+  els.previewFrame.style.setProperty("--ratio", String(state.size.widthPx / state.size.heightPx));
 }
 
-function resetTarget() {
-  if (state.target && typeof state.target.close === "function") {
-    try {
-      state.target.close();
-    } catch {
-      /* ignore */
-    }
+/** Re-read the size controls. Keeps the last good size while a custom one is invalid. */
+function applySize() {
+  const custom = state.preset === "custom";
+  els.customSize.hidden = !custom;
+  els.dpiField.hidden = els.customUnit.value === "px";
+  els.orientationField.hidden = !hasOrientation(state.preset);
+  const before = currentSolveKey();
+  try {
+    state.size = resolveSize(
+      {
+        preset: state.preset,
+        orientation: state.orientation,
+        custom: { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value },
+      },
+      state.target
+    );
+    state.sizeOk = true;
+    showError(els.sizeError, "");
+  } catch (err) {
+    state.sizeOk = false;
+    showError(els.sizeError, messageOf(err));
   }
-  state.target = null;
-  state.targetVersion++;
-  state.previewCache = null;
-  state.showTarget = false;
-  els.targetThumb.hidden = true;
-  els.targetName.textContent = "Choose the portrait to recreate";
-  els.targetMeta.textContent = "JPEG, PNG or WebP — dropped here or picked below";
-  els.previewMeta.textContent = "";
-  els.previewCaption.innerHTML = "<i>Your mosaic</i>, preview.";
-  els.previewStatus.textContent = "Add a portrait and some photos to begin.";
-  updatePlaceholderNormal();
-  updateLibraryStats();
+  updateControlLabels();
+  if (currentSolveKey() !== before) scheduleSolve();
   refreshButtons();
 }
 
-async function setTargetFile(file) {
-  if (!file) return;
-  try {
-    const decoded = await decodeImage(file);
-    if (state.target && typeof state.target.close === "function") {
-      try {
-        state.target.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    state.target = {
-      name: file.name || "portrait",
-      bitmap: decoded.drawable,
-      width: decoded.width,
-      height: decoded.height,
-      close: decoded.close,
-    };
-    state.targetVersion++;
-    state.previewCache = null;
-    state.showTarget = false;
-    els.showTargetBtn.setAttribute("aria-pressed", "false");
-    els.showTargetBtn.textContent = "Show target";
-    els.targetName.textContent = state.target.name;
-    els.targetMeta.textContent = `${decoded.width.toLocaleString("en-NZ")} × ${decoded.height.toLocaleString("en-NZ")} px · ready`;
-    drawTargetThumb();
-    updatePlaceholderNormal();
-    if (state.tiles.length > 0) {
-      showWorkingPlaceholder("Preparing preview…");
-      setPreviewStatus("Preparing preview…");
-      scheduleSolve(0);
-    } else {
-      setPreviewStatus("Now add some photos to build the mosaic.");
-    }
-    refreshButtons();
-  } catch (err) {
-    console.error(err);
-    els.targetName.textContent = "Couldn't open that portrait";
-    els.targetMeta.textContent = "Try a JPEG, PNG or WebP image.";
-    setPreviewStatus(`Couldn't open that portrait: ${err && err.message ? err.message : err}`);
-  }
+// --- Main photo ------------------------------------------------------------
+function drawTargetThumb() {
+  const c = els.targetThumb;
+  c.hidden = !state.target;
+  if (!state.target) return;
+  const ctx = c.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, c.width, c.height, "center");
 }
 
-// --- Source files, folders and ZIPs ---------------------------------------
+function setTarget(target) {
+  if (state.target) state.target.close();
+  state.target = target;
+  state.targetVersion++;
+  state.previewCache = null;
+  state.showTarget = false;
+  els.targetName.textContent = target ? target.name : "Drop a photo here, or click to choose";
+  els.targetMeta.textContent = target
+    ? `${num(target.width)} × ${num(target.height)} px. Click to change it.`
+    : "One clear face or a simple scene works best";
+  drawTargetThumb();
+}
+
+async function setTargetFile(file, { demo = false } = {}) {
+  if (!file || (isBusy() && !demo)) return;
+  showError(els.targetError, "");
+  let decoded;
+  try {
+    decoded = await decodeImage(file);
+  } catch {
+    showError(
+      els.targetError,
+      isHeic(file.name)
+        ? "This browser can't open HEIC photos. Save it as a JPEG first, or open this page in Safari."
+        : "Couldn't open that file as a photo. Try a JPEG, PNG or WebP."
+    );
+    return;
+  }
+  if (!demo) clearDemo();
+  setTarget({
+    name: file.name || "Main photo",
+    bitmap: decoded.drawable,
+    width: decoded.width,
+    height: decoded.height,
+    close: decoded.close,
+  });
+  applySize();
+  refreshPlaceholder();
+  scheduleSolve();
+}
+
+// --- Adding photos ---------------------------------------------------------
 async function walkEntry(entry, prefix, out) {
   if (entry.isFile) {
     const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
@@ -409,224 +330,230 @@ async function collectDropped({ entries, loose }) {
   return out;
 }
 
-async function addSources(rawItems, { alreadyBusy = false } = {}) {
-  if (state.busyExport) return;
-  if (state.prep.running && !alreadyBusy) return;
-  if (!rawItems || rawItems.length === 0) return;
-  if (!alreadyBusy) {
-    state.prep.running = true;
-  }
-  state.prep.cancelled = false;
+/**
+ * Run one import with progress, cancel and error handling. `work` gets the
+ * abort signal; whatever it throws is shown under the photo step.
+ */
+async function runImport(work) {
+  if (isBusy()) return;
+  const controller = new AbortController();
+  state.importing = controller;
+  showError(els.sourceError, "");
+  els.importNote.hidden = true;
+  setPreviewStatus("");
   refreshButtons();
   try {
-    showPrep("Checking files…", 0);
-    await yieldToBrowser();
-    const expanded = [];
-    let skipped = 0;
-    for (const item of rawItems) {
-      if (state.prep.cancelled) break;
-      if (isZipItem(item)) {
-        const p = item.path || item.file.name;
-        showPrep(`Extracting ${basename(p)}…`, 0);
-        await yieldToBrowser();
-        try {
-          const entries = await readZipFiles(await item.file.arrayBuffer(), p.replace(/\.zip$/i, ""));
-          expanded.push(...entries);
-        } catch (err) {
-          console.warn("Could not extract zip", p, err);
-          skipped++;
-        }
-      } else if (isImageItem(item)) {
-        expanded.push(item);
-      } else {
-        skipped++;
-      }
-    }
-    if (state.prep.cancelled) {
-      els.prepWrap.hidden = true;
-      setPreviewStatus("Photo preparation cancelled.");
-      return;
-    }
-    if (expanded.length === 0) {
-      els.prepWrap.hidden = true;
-      els.libraryStats.hidden = false;
-      els.libraryStats.innerHTML = `<span class="stat-note">No supported photos or ZIP archives found.</span>`;
-      refreshButtons();
-      return;
-    }
-
-    const groups = findGroupNames(expanded);
-    const total = expanded.length;
-    let cursor = 0;
-    let done = 0;
-    let failed = 0;
-    const results = new Array(total);
-    const CONCURRENCY = 4;
-    const updateProgress = () => {
-      const pct = total ? (done / total) * 100 : 0;
-      showPrep(
-        `Preparing tiles… ${done.toLocaleString("en-NZ")} / ${total.toLocaleString("en-NZ")}${
-          failed ? ` · ${failed.toLocaleString("en-NZ")} unreadable` : ""
-        }`,
-        pct
-      );
-    };
-    updateProgress();
-
-    async function worker() {
-      while (true) {
-        if (state.prep.cancelled) return;
-        const idx = cursor++;
-        if (idx >= total) return;
-        const item = expanded[idx];
-        let decoded = null;
-        try {
-          decoded = await decodeImage(item.file);
-          const prepared = await prepareTileImage(decoded, TILE_PREP_PX);
-          prepared.group = groups[idx] || "default";
-          prepared.path = item.path || item.file.name || "photo.jpg";
-          prepared.name = basename(prepared.path);
-          results[idx] = prepared;
-        } catch (err) {
-          failed++;
-          results[idx] = null;
-        } finally {
-          if (decoded) decoded.close();
-        }
-        done++;
-        updateProgress();
-      }
-    }
-
-    await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, total) }, () => worker())
-    );
-
-    if (state.prep.cancelled) {
-      for (const p of results) if (p) closeIfPossible(p.thumb);
-      els.prepWrap.hidden = true;
-      setPreviewStatus("Photo preparation cancelled.");
-      return;
-    }
-
-    // Deduplicate near-identical burst shots against existing tiles and each other.
-    const seenLo = [];
-    const seenHi = [];
-    for (const t of state.tiles) {
-      seenLo.push(t.dhashLo);
-      seenHi.push(t.dhashHi);
-    }
-    let dupes = 0;
-    const accepted = [];
-    for (const p of results) {
-      if (!p) continue;
-      const lo = p.dhashLo;
-      const hi = p.dhashHi;
-      let isDupe = false;
-      for (let i = 0; i < seenLo.length; i++) {
-        if (hammingDistance64({ lo, hi }, { lo: seenLo[i], hi: seenHi[i] }) <= DEDUPE_THRESHOLD) {
-          isDupe = true;
-          break;
-        }
-      }
-      if (isDupe) {
-        dupes++;
-        closeIfPossible(p.thumb);
-        p.blob = null;
-        continue;
-      }
-      seenLo.push(lo);
-      seenHi.push(hi);
-      accepted.push(p);
-    }
-
-    state.tiles.push(...accepted);
-    state.totalDupes += dupes;
-    state.totalSkipped += failed + skipped;
-    state.tileVersion++;
-    recomputeGroups();
-    els.prepWrap.hidden = true;
-    updateLibraryStats();
-    updatePlaceholderNormal();
-
-    if (state.target && state.tiles.length > 0) {
-      showWorkingPlaceholder("Preparing preview…");
-      setPreviewStatus("Preparing preview…");
-      scheduleSolve(0);
-    } else if (state.target) {
-      setPreviewStatus("Add some photos to build the preview.");
-    } else {
-      setPreviewStatus("Now add the portrait to recreate.");
-    }
+    await work(controller.signal);
   } catch (err) {
-    console.error(err);
-    els.prepWrap.hidden = true;
-    setPreviewStatus(`Photo preparation failed: ${err && err.message ? err.message : err}`);
+    if (controller.signal.aborted) {
+      setPreviewStatus("Stopped. No photos were added.");
+    } else {
+      console.error(err);
+      showError(els.sourceError, messageOf(err));
+      if (err instanceof AlbumError && !["empty", "invalid_link"].includes(err.code)) els.zipHelp.open = true;
+    }
   } finally {
-    state.prep.running = false;
-    state.prep.cancelled = false;
+    state.importing = null;
+    els.prepWrap.hidden = true;
     refreshButtons();
   }
 }
 
+/** Unpack ZIPs and drop anything that isn't a photo. */
+async function expandItems(rawItems, signal) {
+  const items = [];
+  const problems = [];
+  let skipped = 0;
+  for (const item of rawItems) {
+    signal.throwIfAborted();
+    const path = item.path || item.file.name;
+    if (isZipItem(item)) {
+      showPrep(`Opening ${basename(path)}…`);
+      await yieldToBrowser();
+      try {
+        const zip = await readZipEntries(item.file, path.replace(/\.zip$/i, ""));
+        items.push(...zip.entries);
+        skipped += zip.skipped;
+        if (zip.entries.length === 0) problems.push(`${basename(path)} has no photos in it.`);
+      } catch (err) {
+        problems.push(`${basename(path)}: ${messageOf(err)}`);
+      }
+    } else if (isImageItem(item)) {
+      items.push({ path, load: () => item.file });
+    } else {
+      skipped++;
+    }
+  }
+  return { items, skipped, problems };
+}
+
+/** Decode, crop, index and dedupe photos, then add them to the library. */
+async function indexItems(items, { signal, verb, concurrency = 4 }) {
+  const groups = findGroupNames(items);
+  const total = items.length;
+  let failed = 0;
+  let heic = 0;
+  let firstError = null;
+  const tick = (done) => {
+    if (signal.aborted) return;
+    showPrep(`${verb} ${num(done)} of ${num(total)}${failed ? ` · ${num(failed)} failed` : ""}`, (done / total) * 100);
+  };
+  tick(0);
+  const prepared = await runPool(
+    items,
+    concurrency,
+    async (item, i) => {
+      const decoded = await decodeImage(await item.load());
+      try {
+        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i] };
+      } finally {
+        decoded.close();
+      }
+    },
+    {
+      signal,
+      onDone: tick,
+      onError: (err, item) => {
+        failed++;
+        firstError ??= err;
+        if (isHeic(item.path)) heic++;
+      },
+    }
+  );
+  const ready = prepared.filter(Boolean);
+  if (signal.aborted) {
+    for (const tile of ready) closeIfPossible(tile.thumb);
+    signal.throwIfAborted();
+  }
+  const { accepted, duplicates } = dedupeTiles(ready, state.tiles);
+  for (const tile of duplicates) closeIfPossible(tile.thumb);
+  state.tiles.push(...accepted);
+  state.totalDupes += duplicates.length;
+  state.tileVersion++;
+  recomputeGroups();
+  return { added: accepted.length, duplicates: duplicates.length, failed, heic, firstError };
+}
+
+function finishImport(result, { skipped = 0, notes = [] } = {}) {
+  state.totalSkipped += skipped + result.failed;
+  if (result.heic) {
+    notes.push(`${plural(result.heic, "HEIC photo")} couldn't be opened by this browser. Use Safari, or import them with a Google Photos link.`);
+  }
+  if (result.added === 0 && result.duplicates > 0) notes.push("All of those photos were already here.");
+  els.importNote.textContent = notes.join(" ");
+  els.importNote.hidden = notes.length === 0;
+  updateLibraryStats();
+  refreshPlaceholder();
+  if (state.target) scheduleSolve();
+  else setPreviewStatus(`${plural(result.added, "photo")} added.`);
+}
+
+async function addFiles(rawItems, { demo = false } = {}) {
+  if (!rawItems || rawItems.length === 0) return;
+  await runImport(async (signal) => {
+    showPrep("Checking files…");
+    await yieldToBrowser();
+    const { items, skipped, problems } = await expandItems(rawItems, signal);
+    if (items.length === 0) throw new Error(problems.join(" ") || "No photos found there. Choose JPEG, PNG, WebP or ZIP files.");
+    if (!demo) clearDemo();
+    const result = await indexItems(items, { signal, verb: "Preparing photo" });
+    if (result.added + result.duplicates === 0) {
+      if (!result.heic) throw new Error("None of those files could be opened as photos.");
+    }
+    finishImport(result, { skipped, notes: problems });
+  });
+}
+
+// --- Google Photos shared albums -------------------------------------------
+let albumClient = null;
+const albumReady = (async () => {
+  const setting = window.MOSAIC_CONFIG && window.MOSAIC_CONFIG.albumApi;
+  const base = resolveApiBase(setting, window.location.href);
+  const client = base && createAlbumClient(base);
+  if (client && (await client.check())) albumClient = client;
+  els.albumForm.hidden = !albumClient;
+  els.albumOff.hidden = Boolean(albumClient);
+  els.zipHelp.open = !albumClient;
+})();
+
+async function addAlbum(text) {
+  await albumReady;
+  if (!albumClient) return;
+  await runImport(async (signal) => {
+    const link = extractAlbumLink(text);
+    showPrep("Opening the album…");
+    const onWait = (seconds) => showPrep(`Busy right now. Carrying on in ${seconds} seconds…`);
+    const album = await albumClient.list(link, {
+      signal,
+      onWait,
+      onProgress: (n) => showPrep(`Reading the album… ${plural(n, "photo")} found`),
+    });
+    clearDemo();
+    const items = album.photos.map((photo) => ({
+      path: "album.webp",
+      group: album.title,
+      load: () => albumClient.photo(photo, { signal, onWait }),
+    }));
+    const result = await indexItems(items, { signal, verb: "Loading photo", concurrency: 16 });
+    if (result.added + result.duplicates === 0) throw result.firstError || new Error("None of the album's photos could be loaded.");
+    const notes = result.added ? [`Loaded ${plural(result.added, "photo")} from “${album.title}”.`] : [];
+    if (result.added && result.duplicates) notes.push(`${plural(result.duplicates, "duplicate")} left out.`);
+    if (album.videos) notes.push(`${plural(album.videos, "video")} left out.`);
+    if (result.failed) notes.push(`${plural(result.failed, "photo")} couldn't be loaded. Import the album again to retry.`);
+    if (album.truncated) notes.push(`Only the first ${num(MAX_ALBUM_PHOTOS)} were used.`);
+    els.albumLink.value = "";
+    finishImport(result, { notes });
+  });
+}
+
+// --- Clearing and demo -----------------------------------------------------
 function clearLibrary() {
-  if (state.prep.running || state.busyExport) return;
-  cancelPendingSolve();
+  stopSolve();
   for (const t of state.tiles) closeIfPossible(t.thumb);
   state.tiles = [];
-  state.groupNames = [];
-  state.groupCounts = [];
   state.tileVersion++;
+  recomputeGroups();
   state.solved = null;
   state.previewCache = null;
+  state.showTarget = false;
   state.totalDupes = 0;
   state.totalSkipped = 0;
-  els.libraryStats.hidden = true;
-  els.libraryStats.innerHTML = "";
-  els.prepWrap.hidden = true;
+  state.isDemo = false;
   els.previewMeta.textContent = "";
-  els.previewCaption.innerHTML = "<i>Your mosaic</i>, preview.";
-  els.previewStatus.textContent = state.target
-    ? "Add some photos to build a preview."
-    : "Add a portrait and some photos to begin.";
-  state.showTarget = false;
-  updatePlaceholderNormal();
-  updateControlLabels();
+  els.importNote.hidden = true;
+  updateLibraryStats();
+  refreshPlaceholder();
   refreshButtons();
 }
 
-function clearEverything() {
+/** The person's first own photo replaces the demo, so the two never mix. */
+function clearDemo() {
+  if (!state.isDemo) return;
   clearLibrary();
-  resetTarget();
+  setTarget(null);
+  clearOutputs();
+  applySize();
 }
 
-// --- Demo ------------------------------------------------------------------
 async function runDemo() {
-  if (state.prep.running || state.busyExport) return;
-  if (state.target || state.tiles.length > 0) {
-    const ok = window.confirm("Replace the current portrait and photos with the built-in demo?");
-    if (!ok) return;
+  if (isBusy()) return;
+  if (!state.isDemo && (state.target || state.tiles.length > 0)) {
+    if (!window.confirm("Replace your main photo and photos with the demo?")) return;
   }
-  clearEverything();
-  state.prep.running = true;
-  state.prep.cancelled = false;
-  refreshButtons();
-  try {
-    showPrep("Drawing demo photos… 0 / 320", 0);
-    const demo = await makeDemoData((done, total) => {
-      showPrep(`Drawing demo photos… ${done} / ${total}`, (done / total) * 100);
+  clearLibrary();
+  setTarget(null);
+  let demo = null;
+  await runImport(async (signal) => {
+    demo = await makeDemoData((done, total) => {
+      signal.throwIfAborted();
+      showPrep(`Drawing demo photo ${done} of ${total}`, (done / total) * 100);
     });
-    state.prep.running = false;
-    refreshButtons();
-    await setTargetFile(demo.targetFile);
-    await addSources(demo.sourceItems);
-  } catch (err) {
-    console.error(err);
-    state.prep.running = false;
-    els.prepWrap.hidden = true;
-    setPreviewStatus(`Demo failed: ${err && err.message ? err.message : err}`);
-    refreshButtons();
-  }
+  });
+  if (!demo) return;
+  await setTargetFile(demo.targetFile, { demo: true });
+  state.isDemo = true;
+  els.stage.scrollIntoView({ block: "nearest" });
+  await addFiles(demo.sourceItems, { demo: true });
 }
 
 // --- Matching --------------------------------------------------------------
@@ -665,597 +592,238 @@ function buildCellLabs(cols, rows) {
 }
 
 function terminateWorker() {
-  if (state.worker) {
-    state.worker.terminate();
-    state.worker = null;
-  }
+  if (state.worker) state.worker.terminate();
+  state.worker = null;
 }
 
-function cancelPendingSolve() {
+function stopSolve() {
   clearTimeout(state.solveTimer);
-  state.solveTimer = 0;
   state.solveReq++;
   terminateWorker();
   state.solveActive = false;
 }
 
-function scheduleSolve(delay = 140) {
-  clearTimeout(state.solveTimer);
-  if (state.worker) {
-    terminateWorker();
-    state.solveReq++;
+function scheduleSolve(delay = 0) {
+  stopSolve();
+  state.solveStopped = false;
+  if (state.target && state.tiles.length > 0) {
+    state.solveActive = true;
+    showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
+    setPreviewStatus("Matching photos…");
+    state.solveTimer = setTimeout(runSolve, delay);
   }
-  if (!state.target || state.tiles.length === 0) {
-    refreshButtons();
-    return;
-  }
-  state.solveActive = false;
-  setPreviewStatus("Preparing preview…");
   refreshButtons();
-  state.solveTimer = setTimeout(runSolve, delay);
+}
+
+function cancelSolve() {
+  stopSolve();
+  state.solveStopped = true;
+  showPlaceholder("Matching stopped.", { action: "Match again" });
+  setPreviewStatus("Matching stopped.");
+  refreshButtons();
+}
+
+function solveFailed(message) {
+  stopSolve();
+  state.solveStopped = true;
+  showPlaceholder(message, { action: "Try again" });
+  setPreviewStatus(message);
+  refreshButtons();
 }
 
 function runSolve() {
-  clearTimeout(state.solveTimer);
-  state.solveTimer = 0;
-  if (!state.target || state.tiles.length === 0) {
-    state.solveActive = false;
-    updatePlaceholderNormal();
-    refreshButtons();
-    return;
-  }
   const reqId = ++state.solveReq;
-  terminateWorker();
-  state.solveActive = true;
-  refreshButtons();
-
-  const cols = state.cols;
-  const rows = Math.round((cols * HEIGHT_CM) / WIDTH_CM);
-  const totalCells = cols * rows;
+  const { cols, rows, total: totalCells } = grid();
   const solveKey = currentSolveKey();
-
-  showWorkingPlaceholder("Matching tiles…");
-  setPreviewStatus(`Matching ${totalCells.toLocaleString("en-NZ")} tiles…`);
-
-  let cellLabs;
-  try {
-    cellLabs = buildCellLabs(cols, rows);
-  } catch (err) {
-    state.solveActive = false;
-    setPreviewStatus(`Couldn't prepare the portrait: ${err && err.message ? err.message : err}`);
-    refreshButtons();
-    return;
-  }
-
   const tileCount = state.tiles.length;
-  const labs = new Float32Array(tileCount * 27);
-  const groupNames = state.groupNames.length ? state.groupNames : ["default"];
-  const groupMap = new Map(groupNames.map((g, i) => [g, i]));
-  const groupIdx = new Int32Array(tileCount);
-  const groupCounts = new Int32Array(groupNames.length);
-  for (let t = 0; t < tileCount; t++) {
-    const tile = state.tiles[t];
-    labs.set(tile.lab, t * 27);
-    let gi = groupMap.get(tile.group);
-    if (gi === undefined) gi = 0;
-    groupIdx[t] = gi;
-    groupCounts[gi]++;
-  }
-
-  const payload = {
-    tilesCount: tileCount,
-    labs,
-    groupIdx,
-    groupCounts,
-    cellLabs,
-    totalCells,
-    cols,
-    rows,
-    options: {
-      seed: SOLVER_DEFAULTS.seed,
-      minDist: SOLVER_DEFAULTS.minDist,
-      usageWeight: SOLVER_DEFAULTS.usageWeight,
-      fair: state.fair,
-      fairReuse: SOLVER_DEFAULTS.fairReuse,
-      maxGroupShare: 0.28,
-    },
-  };
-
   let worker;
   try {
+    const cellLabs = buildCellLabs(cols, rows);
+    const labs = new Float32Array(tileCount * 27);
+    const groupMap = new Map(state.groupNames.map((g, i) => [g, i]));
+    const groupIdx = new Int32Array(tileCount);
+    state.tiles.forEach((tile, t) => {
+      labs.set(tile.lab, t * 27);
+      groupIdx[t] = groupMap.get(tile.group);
+    });
+    const groupCounts = Int32Array.from(state.groupCounts);
     worker = new Worker(new URL("./solver-worker.js", import.meta.url), { type: "module" });
+    state.worker = worker;
+    worker.postMessage(
+      {
+        tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells, cols, rows,
+        options: { ...SOLVER_DEFAULTS, fair: state.fair },
+      },
+      [labs.buffer, groupIdx.buffer, groupCounts.buffer, cellLabs.buffer]
+    );
   } catch (err) {
-    state.solveActive = false;
-    setPreviewStatus(`Couldn't start the matching worker: ${err && err.message ? err.message : err}`);
-    refreshButtons();
+    solveFailed(`Couldn't start matching: ${messageOf(err)}`);
     return;
   }
-  state.worker = worker;
 
-  worker.onmessage = (ev) => {
+  worker.onmessage = ({ data: msg }) => {
     if (reqId !== state.solveReq) return;
-    const msg = ev.data;
     if (msg.type === "progress") {
-      if (solveKey === currentSolveKey()) {
-        const pct = Math.round((msg.step / msg.total) * 100);
-        setPreviewStatus(`Matching ${totalCells.toLocaleString("en-NZ")} tiles… ${pct}%`);
-        showWorkingPlaceholder(`Matching tiles… ${pct}%`);
-      }
-      return;
-    }
-    if (msg.type === "result") {
-      worker.terminate();
-      if (state.worker === worker) state.worker = null;
+      const pct = Math.round((msg.step / msg.total) * 100);
+      showPlaceholder(`Matching ${num(totalCells)} tiles… ${pct}%`, { pct, action: "Cancel" });
+    } else if (msg.type === "result") {
+      terminateWorker();
       state.solveActive = false;
-      if (solveKey !== currentSolveKey()) {
-        refreshButtons();
-        return;
-      }
       state.solved = {
         id: ++state.solveDoneSeq,
         key: solveKey,
         cols,
         rows,
         totalCells,
-        assigned: ensureInt32(msg.assigned),
-        usageCount: ensureInt32(msg.usageCount),
-        groupUsage: ensureInt32(msg.groupUsage),
-        targetPerGroup:
-          msg.targetPerGroup instanceof Float64Array
-            ? msg.targetPerGroup
-            : new Float64Array(msg.targetPerGroup),
-        effectiveReuse: msg.effectiveReuse,
+        assigned: msg.assigned,
         uniqueUsed: msg.uniqueUsed,
         maxReuse: msg.maxReuse,
       };
       state.previewCache = null;
       renderPreview();
-      refreshButtons();
-      return;
-    }
-    if (msg.type === "error") {
-      worker.terminate();
-      if (state.worker === worker) state.worker = null;
-      state.solveActive = false;
-      showWorkingPlaceholder("Couldn't build the preview");
-      setPreviewStatus(`Couldn't match tiles: ${msg.message}`);
-      refreshButtons();
+    } else {
+      solveFailed(`Couldn't match the photos: ${msg.message}`);
     }
   };
-  worker.onerror = (err) => {
-    if (reqId !== state.solveReq) return;
-    terminateWorker();
-    state.solveActive = false;
-    setPreviewStatus(`Matching worker failed: ${err && err.message ? err.message : "unknown error"}`);
-    refreshButtons();
+  worker.onerror = () => {
+    if (reqId === state.solveReq) solveFailed("Matching stopped unexpectedly.");
   };
-
-  worker.postMessage(payload, [labs.buffer, groupIdx.buffer, groupCounts.buffer, cellLabs.buffer]);
 }
 
 // --- Preview ---------------------------------------------------------------
 function requestPreviewRender() {
-  if (state.previewRaf) return;
+  if (state.previewRaf || !hasCurrentSolution()) return;
   state.previewRaf = requestAnimationFrame(() => {
     state.previewRaf = 0;
     renderPreview();
   });
 }
 
-function renderPreview() {
-  if (!state.target || state.tiles.length === 0) return;
-  const solved = state.solved;
-  if (!solved || solved.key !== currentSolveKey() || state.solveActive) return;
-
-  const cols = solved.cols;
-  const rows = solved.rows;
+function buildPreviewFrame({ id, cols, rows, assigned }) {
   const tilePx = Math.max(6, Math.round(PREVIEW_TARGET_WIDTH / cols));
   const W = cols * tilePx;
   const H = rows * tilePx;
-  const key = `${solved.id}|${state.targetVersion}|${state.framing}|${cols}|${rows}|${tilePx}`;
-
-  let cache = state.previewCache;
-  if (!cache || cache.key !== key) {
-    const baseCanvas = makeCanvas(W, H);
-    const bctx = baseCanvas.getContext("2d", { willReadFrequently: true });
-    bctx.imageSmoothingEnabled = true;
-    bctx.imageSmoothingQuality = "low";
-    bctx.fillStyle = "#141414";
-    bctx.fillRect(0, 0, W, H);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const tile = state.tiles[solved.assigned[r * cols + c]];
-        if (!tile) continue;
-        bctx.drawImage(tile.thumb, c * tilePx, r * tilePx, tilePx, tilePx);
-      }
-    }
-    const baseClean = bctx.getImageData(0, 0, W, H);
-    baseCanvas.width = 0;
-    baseCanvas.height = 0;
-
-    const tc = makeCanvas(W, H);
-    const tctx = tc.getContext("2d", { willReadFrequently: true });
-    tctx.imageSmoothingEnabled = true;
-    tctx.imageSmoothingQuality = "high";
-    drawCover(
-      tctx,
-      state.target.bitmap,
-      state.target.width,
-      state.target.height,
-      0,
-      0,
-      W,
-      H,
-      state.framing
-    );
-    const gradedTargetData = tctx.getImageData(0, 0, W, H);
-    gradeTargetImageData(gradedTargetData.data);
-    tc.width = 0;
-    tc.height = 0;
-
-    cache = { key, W, H, cols, rows, tilePx, baseClean, gradedTargetData, solvedId: solved.id };
-    state.previewCache = cache;
+  const canvas = makeCanvas(W, H);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  for (let i = 0; i < assigned.length; i++) {
+    ctx.drawImage(state.tiles[assigned[i]].thumb, (i % cols) * tilePx, Math.floor(i / cols) * tilePx, tilePx, tilePx);
   }
+  const baseClean = ctx.getImageData(0, 0, W, H);
+  ctx.imageSmoothingQuality = "high";
+  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, W, H, state.framing);
+  const gradedTargetData = ctx.getImageData(0, 0, W, H);
+  gradeTargetImageData(gradedTargetData.data);
+  canvas.width = 0;
+  canvas.height = 0;
+  return { solvedId: id, W, H, cols, rows, tilePx, baseClean, gradedTargetData };
+}
 
+function renderPreview() {
+  if (!hasCurrentSolution()) return;
+  const { solved } = state;
+  if (!state.previewCache || state.previewCache.solvedId !== solved.id) state.previewCache = buildPreviewFrame(solved);
+  const frame = state.previewCache;
+  const { W, H } = frame;
   const display = els.previewCanvas;
   if (display.width !== W || display.height !== H) {
     display.width = W;
     display.height = H;
   }
-  const dctx = display.getContext("2d", { willReadFrequently: false });
+  const ctx = display.getContext("2d");
   if (state.showTarget) {
-    dctx.putImageData(cache.gradedTargetData, 0, 0);
+    ctx.putImageData(frame.gradedTargetData, 0, 0);
   } else {
-    const out = new Uint8ClampedArray(cache.baseClean.data);
-    finishFullFrame(
-      out,
-      cache.gradedTargetData.data,
-      cache.W,
-      cache.H,
-      cache.cols,
-      cache.rows,
-      cache.tilePx,
-      state.blend,
-      state.tint
-    );
-    dctx.putImageData(new ImageData(out, W, H), 0, 0);
+    const out = new Uint8ClampedArray(frame.baseClean.data);
+    finishFullFrame(out, frame.gradedTargetData.data, W, H, frame.cols, frame.rows, frame.tilePx, state.blend, state.tint);
+    ctx.putImageData(new ImageData(out, W, H), 0, 0);
   }
-
-  hidePlaceholder();
-  els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles · ${solved.totalCells.toLocaleString("en-NZ")} in all`;
-  els.previewCaption.innerHTML = state.showTarget
-    ? "<i>Target portrait</i>, aligned and graded."
-    : "<i>Your mosaic</i>, preview.";
-  setPreviewStatus(
-    `${solved.uniqueUsed.toLocaleString("en-NZ")} of ${state.tiles.length.toLocaleString("en-NZ")} photos used · up to ${solved.maxReuse}× each · blend ${Math.round(state.blend * 100)}%`
-  );
+  els.previewPlaceholder.hidden = true;
+  display.setAttribute("aria-label", state.showTarget ? "Your main photo, cropped to the chosen size" : `Mosaic preview, ${solved.cols} by ${solved.rows} tiles`);
+  els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles`;
+  els.previewCaption.innerHTML = state.showTarget ? "<i>Your main photo</i>, cropped to fit." : `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
+  setPreviewStatus(`Preview ready. ${num(solved.uniqueUsed)} of ${plural(state.tiles.length, "photo")} used, up to ${num(solved.maxReuse)} times each.`);
   refreshButtons();
 }
 
 // --- Export ----------------------------------------------------------------
 function clearOutputs() {
-  for (const url of state.outputUrls) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      /* ignore */
-    }
-  }
+  for (const url of state.outputUrls) URL.revokeObjectURL(url);
   state.outputUrls = [];
   els.outputs.hidden = true;
-  els.outputs.innerHTML = "";
+  els.outputs.replaceChildren();
 }
 
 function showOutputs(list) {
-  els.outputs.hidden = false;
-  els.outputs.innerHTML = "";
-  const previewItem = list.find((x) => x.kind === "preview");
-  if (previewItem) {
-    const fig = document.createElement("figure");
-    fig.className = "output-figure";
-    const img = document.createElement("img");
-    img.src = previewItem.url;
-    img.alt = "Rendered photomosaic preview";
-    fig.appendChild(img);
-    const cap = document.createElement("figcaption");
-    cap.textContent = "Rendered preview";
-    fig.appendChild(cap);
-    els.outputs.appendChild(fig);
-  }
-  const listEl = document.createElement("div");
-  listEl.className = "downloads";
+  const links = document.createElement("div");
+  links.className = "downloads";
   for (const item of list) {
+    const url = URL.createObjectURL(item.blob);
+    state.outputUrls.push(url);
+    if (item.kind === "preview") {
+      const fig = document.createElement("figure");
+      fig.className = "output-figure";
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = "The finished mosaic";
+      fig.append(img);
+      els.outputs.append(fig);
+    }
     const a = document.createElement("a");
-    a.href = item.url;
+    a.href = url;
     a.download = item.filename;
-    a.className = item.primary ? "download primary" : "download";
+    a.className = item.kind === "print" ? "download primary" : "download";
     const label = document.createElement("span");
     label.className = "dl-label";
     label.textContent = item.label;
     const meta = document.createElement("span");
     meta.className = "dl-meta";
-    meta.textContent = `${item.filename} · ${formatBytes(item.size)}`;
-    a.appendChild(label);
-    a.appendChild(meta);
-    listEl.appendChild(a);
-    state.outputUrls.push(item.url);
+    meta.textContent = `${item.filename} · ${formatBytes(item.blob.size)}`;
+    a.append(label, meta);
+    links.append(a);
   }
-  els.outputs.appendChild(listEl);
+  els.outputs.append(links);
+  els.outputs.hidden = false;
 }
 
-function makeOutput(blob, filename, label, kind = "download", primary = false) {
-  const url = URL.createObjectURL(blob);
-  return { url, blob, filename, label, kind, primary, size: blob.size };
-}
-
-async function buildComparisonStrip(cache, cols, rows, tintSnap, report) {
-  if (!cache) return null;
-  const panelW = 500;
-  const panelH = Math.round((panelW * HEIGHT_CM) / WIDTH_CM);
-  const levels = [0.35, 0.44, 0.52, 0.6];
-  const strip = makeCanvas(panelW * levels.length, panelH);
-  const sctx = strip.getContext("2d");
-  sctx.fillStyle = "#141414";
-  sctx.fillRect(0, 0, strip.width, strip.height);
-  for (let i = 0; i < levels.length; i++) {
-    if (report) await report(0.72 + (i / levels.length) * 0.2, `Building blend comparison… ${i + 1}/${levels.length}`);
-    const out = new Uint8ClampedArray(cache.baseClean.data);
-    finishFullFrame(
-      out,
-      cache.gradedTargetData.data,
-      cache.W,
-      cache.H,
-      cache.cols,
-      cache.rows,
-      cache.tilePx,
-      levels[i],
-      tintSnap
-    );
-    const temp = makeCanvas(cache.W, cache.H);
-    temp.getContext("2d").putImageData(new ImageData(out, cache.W, cache.H), 0, 0);
-    sctx.drawImage(temp, 0, 0, cache.W, cache.H, i * panelW, 0, panelW, panelH);
-    temp.width = 0;
-    temp.height = 0;
-    await yieldToBrowser();
-  }
-  const blob = await canvasToBlob(strip, "image/jpeg", 0.92);
-  strip.width = 0;
-  strip.height = 0;
-  return blob;
-}
-
-async function exportPrint() {
-  if (!canExport()) return;
-  const solved = state.solved;
-  const blendSnap = state.blend;
-  const tintSnap = state.tint;
-  const framingSnap = state.framing;
-  const cols = solved.cols;
-  const rows = solved.rows;
-  const assigned = solved.assigned;
-
-  state.busyExport = true;
+async function exportFiles() {
+  if (isBusy() || !state.sizeOk || !hasCurrentSolution()) return;
+  if (!state.previewCache) renderPreview();
+  const controller = new AbortController();
+  state.exporting = controller;
   clearOutputs();
-  els.exportError.hidden = true;
-  els.exportError.textContent = "";
+  showError(els.exportError, "");
   els.exportWrap.hidden = false;
+  els.cancelExportBtn.hidden = false;
   refreshButtons();
-  const started = performance.now();
-
-  const setProgress = (text, pct) => {
+  const onProgress = (text, pct) => {
     els.exportStatus.textContent = text;
-    if (pct != null && Number.isFinite(pct)) {
-      els.exportProgress.value = Math.max(0, Math.min(100, pct));
-    }
+    els.exportProgress.value = pct;
   };
-
   try {
-    setProgress("Aligning the portrait…", 2);
-    await yieldToBrowser();
-
-    if (!state.previewCache || state.previewCache.solvedId !== solved.id) {
-      // Preview cache is only used for the optional comparison strip, but
-      // make sure it exists for the current solved result.
-      state.solved = solved;
-      renderPreview();
-    }
-    const previewCache = state.previewCache ? { ...state.previewCache } : null;
-
-    const tileRenderPx = Math.round(TARGET_W / cols);
-    const mosaicW = cols * tileRenderPx;
-    const mosaicH = rows * tileRenderPx;
-
-    const targetCanvas = makeCanvas(mosaicW, mosaicH);
-    const tctx = targetCanvas.getContext("2d", { willReadFrequently: true });
-    tctx.imageSmoothingEnabled = true;
-    tctx.imageSmoothingQuality = "high";
-    drawCover(
-      tctx,
-      state.target.bitmap,
-      state.target.width,
-      state.target.height,
-      0,
-      0,
-      mosaicW,
-      mosaicH,
-      framingSnap
-    );
-
-    const mosaicCanvas = makeCanvas(mosaicW, mosaicH);
-    const mctx = mosaicCanvas.getContext("2d", { willReadFrequently: true });
-    mctx.imageSmoothingEnabled = true;
-    mctx.imageSmoothingQuality = "high";
-    mctx.fillStyle = "#141414";
-    mctx.fillRect(0, 0, mosaicW, mosaicH);
-
-    // Draw each row of tiles, decoding tiles at the exact print tile size and
-    // keeping a bounded LRU cache so reused photos are not decoded repeatedly.
-    const CACHE_MAX = 320;
-    const cache = new Map();
-    const decodeTile = async (tile) => {
-      try {
-        return await createImageBitmap(tile.blob, {
-          resizeWidth: tileRenderPx,
-          resizeHeight: tileRenderPx,
-          resizeQuality: "high",
-        });
-      } catch {
-        return await createImageBitmap(tile.blob);
-      }
-    };
-    const cacheGet = (idx) => {
-      const bmp = cache.get(idx);
-      if (bmp) {
-        cache.delete(idx);
-        cache.set(idx, bmp);
-        return bmp;
-      }
-      return null;
-    };
-    const cachePut = (idx, bmp) => {
-      cache.set(idx, bmp);
-      while (cache.size > CACHE_MAX) {
-        const first = cache.entries().next().value;
-        cache.delete(first[0]);
-        closeIfPossible(first[1]);
-      }
-    };
-
-    for (let r = 0; r < rows; r++) {
-      const missing = new Set();
-      for (let c = 0; c < cols; c++) {
-        const idx = assigned[r * cols + c];
-        if (!cache.has(idx)) missing.add(idx);
-      }
-      if (missing.size > 0) {
-        const decoded = await Promise.all(
-          Array.from(missing, async (idx) => [idx, await decodeTile(state.tiles[idx])])
-        );
-        for (const [idx, bmp] of decoded) cachePut(idx, bmp);
-      }
-      const y = r * tileRenderPx;
-      for (let c = 0; c < cols; c++) {
-        const idx = assigned[r * cols + c];
-        const bmp = cacheGet(idx);
-        mctx.drawImage(bmp, c * tileRenderPx, y, tileRenderPx, tileRenderPx);
-      }
-      setProgress(`Drawing ${rows * cols > 0 ? "tiles" : ""}… row ${r + 1} / ${rows}`, 4 + ((r + 1) / rows) * 36);
-      if (r % 2 === 0) await yieldToBrowser();
-    }
-    for (const bmp of cache.values()) closeIfPossible(bmp);
-    cache.clear();
-
-    // Per-cell colour tint and portrait blend: memory-friendly because each
-    // cell is read/processed/written as a small ImageData block.
-    for (let r = 0; r < rows; r++) {
-      const y = r * tileRenderPx;
-      for (let c = 0; c < cols; c++) {
-        const x = c * tileRenderPx;
-        const tData = tctx.getImageData(x, y, tileRenderPx, tileRenderPx);
-        const mData = mctx.getImageData(x, y, tileRenderPx, tileRenderPx);
-        finishCellData(tData.data, mData.data, tileRenderPx * tileRenderPx, blendSnap, tintSnap);
-        mctx.putImageData(mData, x, y);
-      }
-      setProgress(`Calibrating and blending… row ${r + 1} / ${rows}`, 40 + ((r + 1) / rows) * 30);
-      if (r % 2 === 0) await yieldToBrowser();
-    }
-
-    // Release the full-size target canvas before encoding the print file.
-    targetCanvas.width = 0;
-    targetCanvas.height = 0;
-
-    const results = [];
-
-    setProgress("Encoding print-ready JPEG (this can take a few seconds)…", 74);
-    await yieldToBrowser();
-    const printCanvas = makeCanvas(TARGET_W, TARGET_H);
-    const pctx = printCanvas.getContext("2d");
-    pctx.imageSmoothingEnabled = true;
-    pctx.imageSmoothingQuality = "high";
-    pctx.drawImage(mosaicCanvas, 0, 0, mosaicW, mosaicH, 0, 0, TARGET_W, TARGET_H);
-    const rawPrintBlob = await canvasToBlob(printCanvas, "image/jpeg", 0.97);
-    printCanvas.width = 0;
-    printCanvas.height = 0;
-    const printBlob = await setJpegDpi(rawPrintBlob, DPI);
-    results.push(
-      makeOutput(
-        printBlob,
-        `mosaic_${WIDTH_CM}x${HEIGHT_CM}cm_${DPI}dpi.jpg`,
-        `Print-ready JPEG · ${TARGET_W} × ${TARGET_H} px · ${DPI} DPI`,
-        "print",
-        true
-      )
-    );
-
-    setProgress("Encoding web preview and 1:1 close-up…", 84);
-    await yieldToBrowser();
-    const previewH = 1400;
-    const previewW = Math.round((previewH * WIDTH_CM) / HEIGHT_CM);
-    const prevCanvas = makeCanvas(previewW, previewH);
-    const prevCtx = prevCanvas.getContext("2d");
-    prevCtx.imageSmoothingEnabled = true;
-    prevCtx.imageSmoothingQuality = "high";
-    prevCtx.drawImage(mosaicCanvas, 0, 0, mosaicW, mosaicH, 0, 0, previewW, previewH);
-    const previewBlob = await canvasToBlob(prevCanvas, "image/jpeg", 0.92);
-    prevCanvas.width = 0;
-    prevCanvas.height = 0;
-    results.push(
-      makeOutput(previewBlob, "preview_web.jpg", "Web preview · 1120 × 1400 px", "preview", false)
-    );
-
-    const cropSize = Math.min(mosaicW, mosaicH, tileRenderPx * 8);
-    const cropLeft = Math.max(0, Math.floor((mosaicW - cropSize) / 2));
-    const cropTop = Math.max(0, Math.floor((mosaicH - cropSize) * 0.35));
-    const closeCanvas = makeCanvas(cropSize, cropSize);
-    const closeCtx = closeCanvas.getContext("2d");
-    closeCtx.imageSmoothingEnabled = true;
-    closeCtx.imageSmoothingQuality = "high";
-    closeCtx.drawImage(mosaicCanvas, cropLeft, cropTop, cropSize, cropSize, 0, 0, cropSize, cropSize);
-    const closeBlob = await canvasToBlob(closeCanvas, "image/jpeg", 0.95);
-    closeCanvas.width = 0;
-    closeCanvas.height = 0;
-    results.push(
-      makeOutput(closeBlob, "closeup_1to1.jpg", `1:1 close-up · ${cropSize} × ${cropSize} px`, "closeup", false)
-    );
-
-    // Blend comparison strip built from the preview-resolution clean base.
-    const stripBlob = await buildComparisonStrip(
-      previewCache && previewCache.cols === cols && previewCache.rows === rows ? previewCache : null,
-      cols,
-      rows,
-      tintSnap,
-      async (pct, text) => {
-        setProgress(text, pct * 100);
-        await yieldToBrowser();
-      }
-    );
-    if (stripBlob) {
-      results.push(
-        makeOutput(
-          stripBlob,
-          "blend_comparison_35_44_52_60.jpg",
-          "Portrait blend comparison · 35% | 44% | 52% | 60%",
-          "strip",
-          false
-        )
-      );
-    }
-
-    mosaicCanvas.width = 0;
-    mosaicCanvas.height = 0;
-
-    showOutputs(results);
-    const secs = ((performance.now() - started) / 1000).toFixed(1);
-    setProgress(`Done in ${secs}s — your files are ready below.`, 100);
+    const files = await renderOutputs({
+      target: state.target,
+      framing: state.framing,
+      tiles: state.tiles,
+      solved: state.solved,
+      size: state.size,
+      blend: state.blend,
+      tint: state.tint,
+      frame: state.previewCache,
+      signal: controller.signal,
+      onProgress,
+    });
+    showOutputs(files);
+    onProgress("Done. Your files are ready below.", 100);
+    setPreviewStatus("Your files are ready to download.");
+    els.cancelExportBtn.hidden = true;
   } catch (err) {
-    console.error(err);
     els.exportWrap.hidden = true;
-    els.exportError.hidden = false;
-    els.exportError.textContent =
-      `Export failed: ${err && err.message ? err.message : err}. ` +
-      "If the browser ran out of memory, close other tabs, choose fewer tiles per row, or use a desktop browser.";
+    if (!controller.signal.aborted) {
+      console.error(err);
+      showError(els.exportError, `${messageOf(err)} Try a smaller size or a lower DPI, close other tabs, or use a computer.`);
+    }
   } finally {
-    state.busyExport = false;
+    state.exporting = null;
     refreshButtons();
   }
 }
@@ -1285,154 +853,135 @@ function wireDropZone(el, onDrop) {
       await onDrop(e);
     } catch (err) {
       console.error(err);
-      setPreviewStatus(`Couldn't read the dropped files: ${err && err.message ? err.message : err}`);
+      showError(els.sourceError, `Couldn't read the dropped files: ${messageOf(err)}`);
     }
+  });
+}
+
+function wirePicker(openers, input) {
+  const open = () => {
+    if (!isBusy()) input.click();
+  };
+  for (const el of openers) {
+    el.addEventListener("click", open);
+    if (el.tagName === "BUTTON") continue; // buttons already answer to the keyboard
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      open();
+    });
+  }
+}
+
+function wireFiles(input, onFiles) {
+  input.addEventListener("change", () => {
+    const items = Array.from(input.files, (file) => ({ file, path: file.webkitRelativePath || file.name }));
+    input.value = "";
+    if (items.length) onFiles(items);
+  });
+}
+
+function wireRange(input, key, onChange) {
+  input.addEventListener("input", () => {
+    state[key] = Number(input.value);
+    updateControlLabels();
+    onChange();
   });
 }
 
 function wireUi() {
-  // Target
-  els.chooseTargetBtn.addEventListener("click", () => {
-    if (!state.busyExport && !state.prep.running) els.targetInput.click();
-  });
-  els.targetInput.addEventListener("change", async () => {
-    const f = els.targetInput.files && els.targetInput.files[0];
-    els.targetInput.value = "";
-    if (f) await setTargetFile(f);
-  });
-  els.targetBox.addEventListener("click", () => {
-    if (!state.busyExport && !state.prep.running) els.targetInput.click();
-  });
-  els.targetBox.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      if (!state.busyExport && !state.prep.running) els.targetInput.click();
-    }
-  });
+  wirePicker([els.targetBox], els.targetInput);
+  wireFiles(els.targetInput, (items) => setTargetFile(items[0].file));
   wireDropZone(els.targetBox, async (e) => {
-    if (state.prep.running || state.busyExport) return;
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length > 0) {
-      await setTargetFile(files[0]);
-      return;
-    }
-    const top = collectDropTopLevel(e.dataTransfer);
-    const collected = await collectDropped(top);
-    const first = collected.find(isImageItem) || collected[0];
+    if (isBusy()) return;
+    const items = await collectDropped(collectDropTopLevel(e.dataTransfer));
+    const first = items.find(isImageItem) || items[0];
     if (first) await setTargetFile(first.file);
   });
 
-  // Sources
-  els.choosePhotosBtn.addEventListener("click", () => {
-    if (!state.busyExport && !state.prep.running) els.sourceInput.click();
-  });
-  els.sourceInput.addEventListener("change", async () => {
-    const files = els.sourceInput.files;
-    if (files && files.length) {
-      const items = Array.from(files).map((file) => ({
-        file,
-        path: file.webkitRelativePath || file.name,
-      }));
-      els.sourceInput.value = "";
-      await addSources(items);
-    }
-  });
-  els.chooseFolderBtn.addEventListener("click", () => {
-    if (!state.busyExport && !state.prep.running) els.folderInput.click();
-  });
-  els.folderInput.addEventListener("change", async () => {
-    const files = els.folderInput.files;
-    if (files && files.length) {
-      const items = Array.from(files).map((file) => ({
-        file,
-        path: file.webkitRelativePath || file.name,
-      }));
-      els.folderInput.value = "";
-      await addSources(items);
-    }
-  });
-  els.sourceBox.addEventListener("click", () => {
-    if (!state.busyExport && !state.prep.running) els.sourceInput.click();
-  });
-  els.sourceBox.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      if (!state.busyExport && !state.prep.running) els.sourceInput.click();
-    }
-  });
+  wirePicker([els.sourceBox, els.choosePhotosBtn], els.sourceInput);
+  wirePicker([els.chooseFolderBtn], els.folderInput);
+  wireFiles(els.sourceInput, addFiles);
+  wireFiles(els.folderInput, addFiles);
   wireDropZone(els.sourceBox, async (e) => {
-    if (state.prep.running || state.busyExport) return;
-    const top = collectDropTopLevel(e.dataTransfer);
-    const collected = await collectDropped(top);
-    if (collected.length) await addSources(collected);
+    if (isBusy()) return;
+    await addFiles(await collectDropped(collectDropTopLevel(e.dataTransfer)));
+  });
+  // A file dropped beside a drop zone would otherwise replace the page.
+  for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => e.preventDefault());
+
+  els.albumForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    addAlbum(els.albumLink.value);
   });
   els.demoBtn.addEventListener("click", runDemo);
   els.clearLibBtn.addEventListener("click", clearLibrary);
   els.cancelPrepBtn.addEventListener("click", () => {
-    if (state.prep.running) {
-      state.prep.cancelled = true;
-      els.cancelPrepBtn.disabled = true;
-      els.prepStatus.textContent = "Cancelling…";
-    }
+    if (!state.importing) return;
+    state.importing.abort();
+    els.prepStatus.textContent = "Stopping…";
+    refreshButtons();
   });
+  els.solveBtn.addEventListener("click", () => (state.solveStopped ? scheduleSolve() : cancelSolve()));
 
-  // Tuning controls
-  els.colsRange.addEventListener("input", () => {
-    state.cols = Math.max(8, Number(els.colsRange.value) || 40);
-    updateControlLabels();
-    if (state.target && state.tiles.length > 0) {
-      scheduleSolve(180);
-    } else {
-      refreshButtons();
-    }
+  els.presetSelect.addEventListener("change", () => {
+    state.preset = els.presetSelect.value;
+    applySize();
   });
-  els.blendRange.addEventListener("input", () => {
-    state.blend = Math.min(0.85, Math.max(0, Number(els.blendRange.value) || 0));
-    updateControlLabels();
-    if (state.solved && state.solved.key === currentSolveKey() && !state.solveActive) {
-      requestPreviewRender();
-    }
+  els.orientationSelect.addEventListener("change", () => {
+    state.orientation = els.orientationSelect.value;
+    applySize();
   });
-  els.tintRange.addEventListener("input", () => {
-    state.tint = Math.min(0.8, Math.max(0, Number(els.tintRange.value) || 0));
-    updateControlLabels();
-    if (state.solved && state.solved.key === currentSolveKey() && !state.solveActive) {
-      requestPreviewRender();
-    }
-  });
+  for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", applySize);
+
+  wireRange(els.detailRange, "detail", () => scheduleSolve(180));
+  wireRange(els.blendRange, "blend", requestPreviewRender);
+  wireRange(els.tintRange, "tint", requestPreviewRender);
   els.framingSelect.addEventListener("change", () => {
     state.framing = els.framingSelect.value;
-    if (state.target && state.tiles.length > 0) {
-      showWorkingPlaceholder("Preparing preview…");
-      scheduleSolve(100);
-    }
+    scheduleSolve();
   });
   els.fairCheck.addEventListener("change", () => {
     state.fair = els.fairCheck.checked;
-    if (state.target && state.tiles.length > 0) {
-      showWorkingPlaceholder("Preparing preview…");
-      scheduleSolve(100);
-    }
+    scheduleSolve();
   });
-
-  // Preview toggle
   els.showTargetBtn.addEventListener("click", () => {
-    if (!state.solved || state.solved.key !== currentSolveKey()) return;
     state.showTarget = !state.showTarget;
     renderPreview();
   });
+  els.exportBtn.addEventListener("click", exportFiles);
+  els.cancelExportBtn.addEventListener("click", () => {
+    if (!state.exporting) return;
+    state.exporting.abort();
+    refreshButtons();
+  });
 
-  // Export
-  els.exportBtn.addEventListener("click", exportPrint);
+  // Last resort: say so rather than leaving a page that quietly stopped.
+  const crashed = () => {
+    els.crash.hidden = false;
+  };
+  window.addEventListener("error", (e) => e.error && crashed());
+  window.addEventListener("unhandledrejection", crashed);
 }
 
 // --- Boot ------------------------------------------------------------------
-function boot() {
-  updateControlLabels();
-  wireUi();
-  updatePlaceholderNormal();
-  setPreviewStatus("Add a portrait and some photos to begin.");
-  refreshButtons();
+function fillPresets() {
+  for (const group of ["Print", "Screen"]) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group;
+    for (const p of PRESETS) if (p.group === group) optgroup.append(new Option(p.label, p.id));
+    els.presetSelect.append(optgroup);
+  }
+  els.presetSelect.append(new Option("Custom size…", "custom"));
+  els.presetSelect.value = state.preset;
 }
 
-boot();
+if (typeof Worker === "function" && typeof createImageBitmap === "function" && typeof AbortSignal.timeout === "function") {
+  fillPresets();
+  wireUi();
+  applySize();
+  refreshPlaceholder();
+  els.unsupported.hidden = true;
+} else {
+  els.studio.hidden = true;
+}
