@@ -1,0 +1,6 @@
+{
+  "name": "mosaic-album-proxy",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.3" }
+}

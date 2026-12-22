@@ -1,0 +1,202 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cellEdges, detectOrientation, gridFor, resolveSize } from "../web/js/print-size.js";
+import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
+import { readZipEntries } from "../web/js/zip.js";
+import { solveMatch } from "../web/js/match.js";
+import { setJpegDpi } from "../web/js/jpeg-dpi.js";
+import { createAlbumClient, extractAlbumLink, pickSize, resolveApiBase } from "../web/js/album.js";
+import { createServer } from "../server/src/node.js";
+import { SHARE, SHORT, fakeGoogle, item, makeZip } from "./helpers.js";
+
+test("presets have the right pixels, and the default is unchanged", () => {
+  const px = (preset, photo) => {
+    const s = resolveSize({ preset }, photo);
+    return [s.widthPx, s.heightPx, s.dpi];
+  };
+  assert.deepEqual(px("40x50"), [4724, 5906, 300]);
+  assert.equal(resolveSize({ preset: "40x50" }).filename, "mosaic_40x50cm_300dpi.jpg");
+  assert.deepEqual(px("a4"), [2480, 3508, 300]);
+  assert.deepEqual(px("a3"), [3508, 4961, 300]);
+  assert.deepEqual(px("16x20in"), [4800, 6000, 300]);
+  assert.deepEqual(px("30x30"), [3543, 3543, 300]);
+  assert.deepEqual(px("phone", { width: 4000, height: 3000 }), [1290, 2796, null]);
+  assert.deepEqual(px("desktop", { width: 3000, height: 4000 }), [2560, 1440, null]);
+});
+
+test("orientation follows the main photo unless chosen", () => {
+  const wide = { width: 4000, height: 3000 };
+  assert.equal(detectOrientation(wide), "landscape");
+  assert.equal(detectOrientation({ width: 1000, height: 1000 }), "portrait");
+  assert.equal(resolveSize({ preset: "a4" }, wide).widthPx, 3508);
+  assert.equal(resolveSize({ preset: "a4", orientation: "portrait" }, wide).widthPx, 2480);
+  assert.equal(resolveSize({ preset: "a4", orientation: "landscape" }).widthPx, 3508);
+});
+
+test("custom sizes are used as typed and refused when impossible", () => {
+  const custom = (w, h, unit, dpi) => resolveSize({ preset: "custom", custom: { w, h, unit, dpi } });
+  assert.deepEqual([custom("60", "40", "cm", "150").widthPx, custom("60", "40", "cm", "150").heightPx], [3543, 2362]);
+  assert.equal(custom(8, 10, "in", 300).widthPx, 2400);
+  assert.equal(custom(1080, 1080, "px").dpi, null);
+  for (const bad of [["", 40, "cm", 300], [-5, 40, "cm", 300], [60, 40, "cm", 5000], [500, 500, "cm", 300], [1, 1, "cm", 100], [10, 10, "furlong", 300]]) {
+    assert.throws(() => custom(...bad), RangeError, String(bad));
+  }
+});
+
+test("the grid keeps tiles square-ish and cells cover the page exactly", () => {
+  assert.deepEqual(gridFor(resolveSize({ preset: "40x50" }), 40), { cols: 40, rows: 50, total: 2000 });
+  assert.deepEqual(gridFor(resolveSize({ preset: "40x50", orientation: "landscape" }), 40), { cols: 50, rows: 40, total: 2000 });
+  const edges = cellEdges(4724, 40);
+  assert.equal(edges[0], 0);
+  assert.equal(edges.at(-1), 4724);
+  assert.ok(edges.slice(1).every((e, i) => e - edges[i] >= 118 && e - edges[i] <= 119));
+});
+
+test("groups come from folders, or from the album", () => {
+  assert.deepEqual(findGroupNames([{ path: "All/mum/1.jpg" }, { path: "All/dad/2.jpg" }, { path: "All/3.jpg" }]), ["mum", "dad", "default"]);
+  assert.deepEqual(findGroupNames([{ path: "1.jpg" }, { path: "x/2.jpg" }]), ["default", "x"]);
+  assert.deepEqual(findGroupNames([{ path: "album.webp", group: "Trip" }]), ["Trip"]);
+});
+
+test("near-copies are dropped, within an import and against the library", () => {
+  const tile = (lo, hi = 0) => ({ dhashLo: lo, dhashHi: hi });
+  const { accepted, duplicates } = dedupeTiles([tile(0xffff), tile(0xfffe), tile(0xff000000), tile(1, 1)], [tile(0)]);
+  assert.deepEqual(accepted.map((t) => t.dhashLo), [0xffff, 0xff000000]);
+  assert.equal(duplicates.length, 2);
+});
+
+test("the work pool keeps order, survives failures and stops when cancelled", async () => {
+  const failed = [];
+  const out = await runPool([1, 2, 3], 2, async (n) => { if (n === 2) throw new Error("x"); return n * 10; }, { onError: (_, n) => failed.push(n) });
+  assert.deepEqual(out, [10, null, 30]);
+  assert.deepEqual(failed, [2]);
+  const stop = new AbortController();
+  let started = 0;
+  await runPool(Array(50).fill(0), 2, async () => { if (++started === 4) stop.abort(); }, { signal: stop.signal });
+  assert.ok(started < 8);
+});
+
+test("ZIPs: stored and deflated photos are read, other files left out", async () => {
+  const zip = makeZip([
+    { name: "Album/a.jpg", data: "stored photo" },
+    { name: "Album/b.PNG", data: "deflated photo ".repeat(50), deflate: true },
+    { name: "Album/c.jpg", data: "secret", flags: 1 },
+    { name: "Album/notes.json", data: "{}" },
+    { name: "__MACOSX/Album/a.jpg", data: "x" },
+    { name: "Album/.hidden.jpg", data: "x" },
+  ]);
+  const { entries, skipped } = await readZipEntries(zip, "Download");
+  assert.deepEqual(entries.map((e) => e.path), ["Download/Album/a.jpg", "Download/Album/b.PNG"]);
+  assert.equal(skipped, 1);
+  assert.equal(await (await entries[0].load()).text(), "stored photo");
+  const second = await entries[1].load();
+  assert.equal(await second.text(), "deflated photo ".repeat(50));
+  assert.equal(second.type, "image/png");
+  await assert.rejects(readZipEntries(zip.slice(0, zip.size - 30)), /incomplete/);
+});
+
+test("solver fills every cell, spreads repeats and gives the same answer twice", () => {
+  const tilesCount = 30;
+  const cols = 12;
+  const rows = 10;
+  const totalCells = cols * rows;
+  const labs = Float32Array.from({ length: tilesCount * 27 }, (_, i) => (Math.floor(i / 27) * 100) / tilesCount);
+  const cellLabs = Float32Array.from({ length: totalCells * 27 }, (_, i) => (Math.floor(i / 27) * 100) / totalCells);
+  const groupIdx = Int32Array.from({ length: tilesCount }, (_, i) => (i < 5 ? 0 : 1));
+  const input = { tilesCount, labs, cellLabs, groupIdx, groupCounts: Int32Array.of(5, 25), totalCells, cols, rows, options: { fair: true } };
+  const progress = [];
+  const a = solveMatch(input, (step) => progress.push(step));
+  assert.ok(a.assigned.every((t) => t >= 0 && t < tilesCount));
+  assert.equal(a.usageCount.reduce((x, y) => x + y), totalCells);
+  assert.ok(a.maxReuse <= a.effectiveReuse);
+  assert.equal(progress.at(-1), totalCells);
+  assert.deepEqual(solveMatch(input).assigned, a.assigned);
+  for (let i = 1; i < totalCells; i++) if (i % cols) assert.notEqual(a.assigned[i], a.assigned[i - 1]);
+  assert.throws(() => solveMatch({ ...input, tilesCount: 0 }), /No usable photos/);
+});
+
+test("DPI is written into the JPEG header", async () => {
+  const jfif = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9);
+  const out = new Uint8Array(await (await setJpegDpi(new Blob([jfif]), 300)).arrayBuffer());
+  assert.deepEqual([...out.slice(13, 18)], [1, 1, 44, 1, 44]);
+  assert.equal(out.length, jfif.length);
+});
+
+test("links are found inside a shared message, and private addresses explained", () => {
+  assert.equal(extractAlbumLink(`Have a look! ${SHORT}.`), SHORT);
+  assert.equal(extractAlbumLink("photos.app.goo.gl/TestAlbum1234567"), SHORT);
+  assert.throws(() => extractAlbumLink("https://photos.google.com/u/0/album/AF1Qabc"), { code: "private_album" });
+  assert.throws(() => extractAlbumLink("https://www.dropbox.com/x"), { code: "invalid_link" });
+  assert.throws(() => extractAlbumLink("  "), { code: "empty" });
+});
+
+test("the proxy address comes from the site setting", () => {
+  const page = "https://mosaic.example/index.html";
+  assert.equal(resolveApiBase("auto", page), "https://mosaic.example/api");
+  assert.equal(resolveApiBase(undefined, page), "https://mosaic.example/api");
+  assert.equal(resolveApiBase("https://x.workers.dev/", page), "https://x.workers.dev/api");
+  assert.equal(resolveApiBase("off", page), null);
+  assert.equal(resolveApiBase("http://elsewhere.example", page), null);
+  assert.equal(resolveApiBase("auto", "file:///home/me/index.html"), null);
+});
+
+test("downloads are as small as a tile allows", () => {
+  assert.equal(pickSize({ w: 4000, h: 3000 }), 320);
+  assert.equal(pickSize({ w: 1000, h: 1000 }), 256);
+  assert.equal(pickSize({ w: 9000, h: 1000 }), 800);
+});
+
+async function withServer(options, run) {
+  const server = createServer(options);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    await run(`http://127.0.0.1:${server.address().port}`);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+}
+
+test("browser client and real server together: list pages, download, dedupe ids", async () => {
+  const google = fakeGoogle({
+    title: "Summer",
+    pages: [{ items: [item("a"), item("b"), item("v", { video: true })], next: "p2" }, { items: [item("b"), item("c")] }],
+  });
+  await withServer({ fetchImpl: google.fetch, staticDir: "web" }, async (origin) => {
+    const client = createAlbumClient(resolveApiBase("auto", `${origin}/`));
+    assert.equal(await client.check(), true);
+    const counts = [];
+    const album = await client.list(SHORT, { onProgress: (n) => counts.push(n) });
+    assert.equal(album.title, "Summer");
+    assert.equal(album.photos.length, 3);
+    assert.equal(album.videos, 1);
+    assert.deepEqual(counts, [2, 3]);
+    assert.equal(await (await client.photo(album.photos[0])).text(), "img");
+    assert.equal((await client.list(SHORT, { max: 1 })).truncated, true);
+
+    const page = await fetch(`${origin}/`);
+    assert.match(await page.text(), /<title>Mosaic/);
+    for (const path of ["/../package.json", "/%2e%2e/package.json", "/..%2fpackage.json", "/.git/config", "/nope.html"]) {
+      assert.equal((await fetch(origin + path)).status, 404, path);
+    }
+  });
+});
+
+test("client waits when rate limited, gives up politely, and cancels", async () => {
+  const waits = [];
+  await withServer({ fetchImpl: fakeGoogle().fetch, limits: { album: 1, image: 1 } }, async (origin) => {
+    const client = createAlbumClient(`${origin}/api`, { sleep: async (ms) => waits.push(ms) });
+    await client.list(SHARE);
+    await assert.rejects(client.list(SHARE), { code: "rate_limited" });
+    assert.equal(waits.length, 2);
+    await assert.rejects(client.list(SHARE, { signal: AbortSignal.abort() }), { name: "AbortError" });
+  });
+  const html = async () => new Response("<html>not the proxy</html>");
+  assert.equal(await createAlbumClient("https://static.example/api", { fetchImpl: html }).check(), false);
+});
+
+test("empty and video-only albums are explained", async () => {
+  const listing = (items) => withServer({ fetchImpl: fakeGoogle({ pages: [{ items }] }).fetch }, (o) => createAlbumClient(`${o}/api`).list(SHARE));
+  await assert.rejects(listing([]), /no photos in it yet/);
+  await assert.rejects(listing([item("v", { video: true })]), /only has videos/);
+});

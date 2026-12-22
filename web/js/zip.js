@@ -2,98 +2,92 @@
  * Minimal browser ZIP reader for photo archives (Google Photos downloads etc.).
  * Supports stored (method 0) and deflate (method 8) entries via the browser's
  * native DecompressionStream("deflate-raw"). No third-party dependency needed.
+ *
+ * Only the directory is read up front. Each photo is sliced out of the file when
+ * it is needed, so a 2 GB archive never has to fit in memory.
  */
 import { IMAGE_EXTS } from "./imaging.js";
+import { basename, extOf } from "./library.js";
 
-function extOf(name) {
-  const m = /\.([^./\\]+)$/.exec(name);
-  return m ? m[1].toLowerCase() : "";
+const MIME = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+  gif: "image/gif", avif: "image/avif", heic: "image/heic", heif: "image/heic",
+};
+const MAX_ENTRY_BYTES = 512 * 1024 * 1024;
+
+async function view(blob, start, end) {
+  return new DataView(await blob.slice(start, end).arrayBuffer());
 }
 
-function mimeFor(ext) {
-  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
-  if (ext === "png") return "image/png";
-  if (ext === "webp") return "image/webp";
-  if (ext === "gif") return "image/gif";
-  if (ext === "avif") return "image/avif";
-  if (ext === "heic" || ext === "heif") return "image/heic";
-  return "application/octet-stream";
-}
+/**
+ * @param {Blob} blob
+ * @param {string} prefix folder name for the entries' paths
+ * @returns {Promise<{entries: {path: string, load: () => Promise<Blob>}[], skipped: number}>}
+ */
+export async function readZipEntries(blob, prefix = "archive") {
+  if (blob.size < 22) throw new Error("The ZIP file is empty or incomplete.");
 
-async function inflateRaw(bytes) {
-  if (typeof DecompressionStream !== "function") {
-    throw new Error("This browser cannot unpack compressed ZIP files.");
+  // The end record sits before an optional comment of up to 64 KB.
+  const tailStart = Math.max(0, blob.size - 65557);
+  const tail = await view(blob, tailStart, blob.size);
+  let end = tail.byteLength - 22;
+  while (end >= 0 && tail.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error("The ZIP file is incomplete. Try downloading it again.");
+
+  const count = tail.getUint16(end + 10, true);
+  const dirSize = tail.getUint32(end + 12, true);
+  const dirStart = tail.getUint32(end + 16, true);
+  if (count === 0xffff || dirStart === 0xffffffff || dirSize === 0xffffffff) {
+    throw new Error("That ZIP is over 4 GB, which this app can't open. Unzip it and drop the folder instead.");
   }
-  const ds = new DecompressionStream("deflate-raw");
-  const stream = new Blob([bytes]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
+  if (dirStart + dirSize > blob.size) throw new Error("The ZIP file is incomplete. Try downloading it again.");
 
-export async function readZipFiles(arrayBuffer, prefix = "archive") {
-  const bytes = new Uint8Array(arrayBuffer);
-  const dv = new DataView(arrayBuffer);
-  if (bytes.length < 22) throw new Error("ZIP file is empty or truncated.");
-
-  // Locate End Of Central Directory record (search backwards up to 64KB comment).
-  const minPos = Math.max(0, bytes.length - 65557);
-  let eocd = -1;
-  for (let i = bytes.length - 22; i >= minPos; i--) {
-    if (dv.getUint32(i, true) === 0x06054b50) {
-      eocd = i;
-      break;
-    }
-  }
-  if (eocd < 0) throw new Error("Could not find the ZIP directory.");
-
-  const entryCount = dv.getUint16(eocd + 10, true);
-  const cdOffset = dv.getUint32(eocd + 16, true);
+  const dir = await view(blob, dirStart, dirStart + dirSize);
   const decoder = new TextDecoder("utf-8");
-  const files = [];
-  let pos = cdOffset;
+  const root = prefix.replace(/\/+$/, "");
+  const entries = [];
+  let skipped = 0;
+  let pos = 0;
 
-  for (let e = 0; e < entryCount; e++) {
-    if (pos + 46 > bytes.length || dv.getUint32(pos, true) !== 0x02014b50) break;
-    const method = dv.getUint16(pos + 10, true);
-    const compressedSize = dv.getUint32(pos + 20, true);
-    const nameLen = dv.getUint16(pos + 28, true);
-    const extraLen = dv.getUint16(pos + 30, true);
-    const commentLen = dv.getUint16(pos + 32, true);
-    const localOffset = dv.getUint32(pos + 42, true);
-    const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)).replace(/\\/g, "/");
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > dir.byteLength || dir.getUint32(pos, true) !== 0x02014b50) break;
+    const flags = dir.getUint16(pos + 8, true);
+    const method = dir.getUint16(pos + 10, true);
+    const size = dir.getUint32(pos + 20, true);
+    const nameLen = dir.getUint16(pos + 28, true);
+    const extraLen = dir.getUint16(pos + 30, true);
+    const commentLen = dir.getUint16(pos + 32, true);
+    const offset = dir.getUint32(pos + 42, true);
+    const name = decoder.decode(new Uint8Array(dir.buffer, pos + 46, nameLen)).replace(/\\/g, "/");
     pos += 46 + nameLen + extraLen + commentLen;
 
-    if (!name || name.endsWith("/")) continue;
-    if (name.startsWith("__MACOSX/") || name.includes("/__MACOSX/")) continue;
-    if (name.split("/").some((seg) => seg.startsWith("."))) continue;
+    const parts = name.split("/");
+    if (!name || name.endsWith("/") || parts.some((p) => p.startsWith(".") || p === "__MACOSX")) continue;
     const ext = extOf(name);
     if (!IMAGE_EXTS.has(ext)) continue;
-    if (compressedSize > 512 * 1024 * 1024) continue; // skip absurdly large entries
-
-    if (localOffset + 30 > bytes.length || dv.getUint32(localOffset, true) !== 0x04034b50) continue;
-    const localNameLen = dv.getUint16(localOffset + 26, true);
-    const localExtraLen = dv.getUint16(localOffset + 28, true);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-    if (dataStart + compressedSize > bytes.length) continue;
-    const raw = bytes.subarray(dataStart, dataStart + compressedSize);
-
-    let data;
-    if (method === 0) {
-      data = raw;
-    } else if (method === 8) {
-      try {
-        data = await inflateRaw(raw);
-      } catch {
-        continue;
-      }
-    } else {
+    const encrypted = (flags & 1) !== 0;
+    if (encrypted || (method !== 0 && method !== 8) || size > MAX_ENTRY_BYTES) {
+      skipped++;
       continue;
     }
-
-    const base = name.split("/").pop();
-    const blob = new Blob([data], { type: mimeFor(ext) });
-    const file = new File([blob], base, { type: mimeFor(ext) });
-    files.push({ file, path: `${prefix.replace(/\/+$/, "")}/${name}` });
+    entries.push({ path: `${root}/${name}`, load: () => loadEntry(blob, { offset, size, method, ext, name }) });
   }
+  return { entries, skipped };
+}
 
-  return files;
+async function loadEntry(blob, { offset, size, method, ext, name }) {
+  const broken = () => new Error(`${basename(name)} is damaged in the ZIP.`);
+  if (offset + 30 > blob.size) throw broken();
+  const local = await view(blob, offset, offset + 30);
+  if (local.getUint32(0, true) !== 0x04034b50) throw broken();
+  const start = offset + 30 + local.getUint16(26, true) + local.getUint16(28, true);
+  if (start + size > blob.size) throw broken();
+  const type = MIME[ext] || "application/octet-stream";
+  const raw = blob.slice(start, start + size, type);
+  if (method === 0) return raw;
+  if (typeof DecompressionStream !== "function") {
+    throw new Error("This browser can't unpack ZIP files. Unzip it and drop the folder instead.");
+  }
+  const data = await new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer();
+  return new Blob([data], { type });
 }

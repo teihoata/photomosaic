@@ -1,0 +1,18 @@
+# docker compose -f server/docker-compose.yml up -d --build
+services:
+  mosaic:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    container_name: mosaic
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    ports:
+      - "8787:8787"
+    environment:
+      # Behind Cloudflare (including a Cloudflare Tunnel), rate limit by visitor.
+      # Remove this line if visitors can reach the container directly.
+      CLIENT_IP_HEADER: cf-connecting-ip

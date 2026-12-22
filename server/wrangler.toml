@@ -1,0 +1,20 @@
+# Deploy with: npx wrangler deploy --config server/wrangler.toml
+name = "mosaic-album-proxy"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+# Sites allowed to call this Worker from a browser, comma-separated.
+ALLOWED_ORIGINS = "https://mosaic.marcusball.nz"
+
+# Cloudflare's rate limiter. Counts are per visitor address, per minute.
+[[ratelimits]]
+name = "ALBUM_LIMITER"
+namespace_id = "7101"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "IMAGE_LIMITER"
+namespace_id = "7102"
+simple = { limit = 1500, period = 60 }

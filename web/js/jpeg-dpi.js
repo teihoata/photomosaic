@@ -1,7 +1,7 @@
 /**
  * Browser canvas JPEG encoders do not write a useful print density into the
  * JFIF header (they leave units=0, 1x1). This patches the JFIF APP0 segment
- * after SOI so print labs see the exact 40 x 50 cm @ 300 DPI size.
+ * after SOI so print labs see the intended size, such as 40 x 50 cm at 300 DPI.
  */
 export async function setJpegDpi(blob, dpi) {
   const bytes = new Uint8Array(await blob.arrayBuffer());

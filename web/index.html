@@ -3,182 +3,242 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mosaic — a print-ready photomosaic from your photos, in your browser</title>
-<meta name="description" content="Mosaic turns a portrait into a print-ready photomosaic made of thousands of your own photos. Everything runs privately in your browser: prepare tiles, match by colour, blend and export 40 × 50 cm at 300 DPI.">
+<title>Mosaic: turn your photos into a print-ready photomosaic</title>
+<meta name="description" content="Make a photomosaic from your own photos, free and in your browser. Add a Google Photos album, a folder or a ZIP, pick a print size, and download a 300 DPI file.">
 <meta name="theme-color" content="#f6f1e7">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23f6f1e7'/%3E%3Crect x='8' y='8' width='22' height='22' fill='%23a8441f'/%3E%3Crect x='34' y='8' width='22' height='22' fill='%231d1b18' opacity='.45'/%3E%3Crect x='8' y='34' width='22' height='22' fill='%231d1b18' opacity='.3'/%3E%3Crect x='34' y='34' width='22' height='22' fill='%23a8441f' opacity='.65'/%3E%3C/svg%3E">
+<link rel="canonical" href="https://mosaic.marcusball.nz/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mosaic">
+<meta property="og:title" content="Turn your photos into a print-ready photomosaic">
+<meta property="og:description" content="One picture made of hundreds of your own photos. Free, in your browser, ready to print or share.">
+<meta property="og:url" content="https://mosaic.marcusball.nz/">
+<meta property="og:image" content="https://mosaic.marcusball.nz/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A sunset picture made of hundreds of small photos">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="styles.css">
+<script src="config.js"></script>
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
+<a class="skip" href="#studio">Skip to the studio</a>
 <div class="wrap">
   <header class="top">
     <span class="mark">Mosaic</span>
-    <nav class="label" aria-label="Links">
-      <a href="https://github.com/teihoata/photomosaic" rel="noopener">Open source on GitHub ↗</a>
+    <nav class="label" aria-label="Page">
+      <a href="#how-h">How it works</a>
       <span aria-hidden="true">·</span>
-      <a href="https://marcusball.nz">marcusball.nz ↗</a>
+      <a href="#privacy-h">Privacy</a>
+      <span aria-hidden="true">·</span>
+      <a href="https://github.com/teihoata/photomosaic" rel="noopener">GitHub</a>
     </nav>
   </header>
 
+  <main>
   <section class="intro">
-    <p class="label"><b>No. 01</b> &nbsp;·&nbsp; Photomosaic, for print &nbsp;·&nbsp; runs in your browser</p>
-    <h1>One portrait, made of <em>thousands</em> of small photos.</h1>
-    <p class="lede">Gather your family photos, choose a portrait to recreate, and Mosaic matches each patch of the picture to a photo by colour. The result is a print-ready image that reads as one face from across the room, and as a family archive up close.</p>
+    <h1>One picture, made of <em>hundreds</em> of your photos.</h1>
+    <p class="lede">Choose a main photo, add the photos to build it from, and download a file ready to print or share.</p>
+    <div class="btns"><button type="button" id="demoBtn" data-lock>Try the demo</button></div>
   </section>
 
-  <section class="studio" aria-label="Photomosaic studio">
-    <div class="stagecol">
+  <p id="crash" class="error" role="alert" hidden>Something went wrong and the page may not work properly. <a href="">Reload the page</a> to start again.</p>
+  <p id="unsupported" class="error">This page needs an up-to-date browser with JavaScript turned on. Try the latest Chrome, Edge, Firefox or Safari.</p>
+
+  <div id="studio" class="studio empty" tabindex="-1">
+    <div class="panel panel-a">
+      <section id="step1" class="step" aria-labelledby="step1-h">
+        <div class="step-head"><span class="num" aria-hidden="true">1</span><h2 id="step1-h">Choose your main photo</h2></div>
+        <div id="targetBox" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop your main photo">
+          <canvas id="targetThumb" width="112" height="112" aria-hidden="true" hidden></canvas>
+          <div class="dz-copy">
+            <strong id="targetName">Drop a photo here, or click to choose</strong>
+            <span id="targetMeta">One clear face or a simple scene works best</span>
+          </div>
+        </div>
+        <input type="file" id="targetInput" accept="image/*,.heic,.heif" hidden>
+        <p id="targetError" class="error" role="alert" hidden></p>
+      </section>
+
+      <section id="step2" class="step" aria-labelledby="step2-h">
+        <div class="step-head"><span class="num" aria-hidden="true">2</span><h2 id="step2-h">Add the tile photos</h2></div>
+        <p class="hint first">200 or more gives the best result. Duplicates are left out for you.</p>
+
+        <form id="albumForm" class="album" novalidate hidden>
+          <label for="albumLink">Google Photos shared album link</label>
+          <div class="album-row">
+            <input type="text" id="albumLink" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://photos.app.goo.gl/…" aria-describedby="albumHint" data-lock>
+            <button type="submit" id="albumBtn" class="primary" data-lock>Load album</button>
+          </div>
+          <p id="albumHint" class="sub">In Google Photos, open the album, choose Share, then Create link.</p>
+        </form>
+        <p id="albumOff" class="hint first" hidden>Photos in Google Photos? Download the album as a ZIP and add it here.</p>
+
+        <details id="zipHelp" class="help">
+          <summary>Use a Google Photos ZIP</summary>
+          <ol>
+            <li>On a computer, open the album in <a href="https://photos.google.com/albums" target="_blank" rel="noopener">Google Photos</a>.</li>
+            <li>Open the three-dot menu and choose <b>Download all</b>.</li>
+            <li>Drop the ZIP file in the box below. There's no need to unzip it.</li>
+          </ol>
+        </details>
+
+        <div id="sourceBox" class="dropzone" tabindex="0" role="button" aria-label="Choose photos, or drop photos, folders or ZIP files">
+          <div class="dz-copy">
+            <strong>Drop photos, folders or ZIP files here</strong>
+            <span>These stay on your device</span>
+          </div>
+        </div>
+        <input type="file" id="sourceInput" accept="image/*,.heic,.heif,.zip,application/zip" multiple hidden>
+        <input type="file" id="folderInput" webkitdirectory multiple hidden>
+        <div class="btns">
+          <button type="button" id="choosePhotosBtn" data-lock>Choose photos</button>
+          <button type="button" id="chooseFolderBtn" data-lock>Choose folder</button>
+          <button type="button" id="clearLibBtn" class="ghost" disabled>Remove all</button>
+        </div>
+        <div id="prepWrap" class="progress-wrap" hidden>
+          <div class="progress-row"><span id="prepStatus"></span><button type="button" id="cancelPrepBtn" class="linkbtn">Cancel</button></div>
+          <progress id="prepProgress" max="100" value="0" aria-labelledby="prepStatus"></progress>
+        </div>
+        <p id="sourceError" class="error" role="alert" hidden></p>
+        <div id="libraryStats" class="library-stats" hidden></div>
+        <p id="importNote" class="hint" role="status" hidden></p>
+      </section>
+    </div>
+
+    <div id="stage" class="stagecol">
       <figure class="frame">
         <div class="matte">
-          <div class="canvas-wrap">
-            <canvas id="previewCanvas" width="960" height="1200" tabindex="0" role="img" aria-label="Photomosaic preview"></canvas>
+          <div class="canvas-wrap" id="previewFrame">
+            <canvas id="previewCanvas" width="960" height="1200" role="img" aria-label="Mosaic preview"></canvas>
             <div id="previewPlaceholder" class="placeholder">
               <span class="placeholder-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
-              <p class="placeholder-text">Add a portrait and some photos, or try the demo.</p>
+              <p id="placeholderText" class="placeholder-text">Choose your main photo to begin, or try the demo.</p>
+              <progress id="solveProgress" max="100" value="0" aria-label="Matching photos" hidden></progress>
+              <button type="button" id="solveBtn" class="small" hidden>Cancel</button>
             </div>
           </div>
         </div>
         <figcaption class="museum">
-          <span id="previewCaption"><i>Your mosaic</i>, preview.</span>
+          <span id="previewCaption"><i>Your mosaic</i></span>
           <span id="previewMeta"></span>
-          <span class="stage-actions"><button type="button" id="showTargetBtn" aria-pressed="false" disabled>Show target</button></span>
+          <button type="button" id="showTargetBtn" class="small" disabled>Show original</button>
         </figcaption>
-        <p id="previewStatus" class="preview-status" aria-live="polite">Add a portrait and some photos to begin.</p>
+        <p id="previewStatus" class="preview-status" role="status"></p>
       </figure>
     </div>
 
-    <div class="panel">
-      <p class="label">Studio</p>
-      <h2>Make your own.</h2>
-      <p class="hint privacy">Everything happens in this browser tab. Your photos are never uploaded.</p>
-
-      <div class="step">
-        <div class="step-head"><span class="num" aria-hidden="true">1</span><h3>Portrait</h3></div>
-        <div id="targetBox" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop the portrait to recreate">
-          <canvas id="targetThumb" width="96" height="120" aria-hidden="true" hidden></canvas>
-          <div class="dz-copy">
-            <strong id="targetName">Choose the portrait to recreate</strong>
-            <span id="targetMeta">JPEG, PNG or WebP — dropped here or picked below</span>
-          </div>
-        </div>
-        <input type="file" id="targetInput" accept="image/*" hidden>
-        <div class="btns"><button type="button" id="chooseTargetBtn">Choose portrait</button></div>
-      </div>
-
-      <div class="step">
-        <div class="step-head"><span class="num" aria-hidden="true">2</span><h3>Photo library</h3></div>
-        <div id="sourceBox" class="dropzone" tabindex="0" role="button" aria-label="Drop photos, folders or zip files here, or choose photos">
-          <div class="dz-copy">
-            <strong>Drop photos, folders or .zip files here</strong>
-            <span>or choose below — JPEG, PNG, WebP, HEIC, .zip; duplicates removed automatically</span>
-          </div>
-        </div>
-        <input type="file" id="sourceInput" accept="image/*,.zip,application/zip" multiple hidden>
-        <input type="file" id="folderInput" webkitdirectory multiple hidden>
-        <div class="btns">
-          <button type="button" id="choosePhotosBtn">Choose photos</button>
-          <button type="button" id="chooseFolderBtn">Choose folder</button>
-          <button type="button" id="demoBtn">Try the demo</button>
-          <button type="button" id="clearLibBtn" class="ghost" disabled>Clear photos</button>
-        </div>
-        <div id="prepWrap" class="progress-wrap" hidden>
-          <div class="progress-row"><span id="prepStatus" aria-live="polite"></span><button type="button" id="cancelPrepBtn" class="linkbtn">Cancel</button></div>
-          <progress id="prepProgress" max="100" value="0"></progress>
-        </div>
-        <div id="libraryStats" class="library-stats" hidden></div>
-      </div>
-
-      <div class="step">
-        <div class="step-head"><span class="num" aria-hidden="true">3</span><h3>Tuning</h3></div>
-        <div class="ctrl">
-          <div class="row">
-            <label for="colsRange">Tiles per row</label>
-            <output id="colsOut" for="colsRange">40</output>
-          </div>
-          <input type="range" id="colsRange" min="16" max="72" value="40" step="1">
-          <span id="tilesHint" class="sub">40 × 50 = 2,000 tiles (1.00 cm each at print size)</span>
-        </div>
-        <div class="ctrl">
-          <div class="row">
-            <label for="blendRange">Portrait blend</label>
-            <output id="blendOut" for="blendRange">44%</output>
-          </div>
-          <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01">
-          <span class="sub">How much of the portrait’s own detail shows through the tiles.</span>
-        </div>
-        <div class="ctrl">
-          <div class="row">
-            <label for="tintRange">Tile tint</label>
-            <output id="tintOut" for="tintRange">45%</output>
-          </div>
-          <input type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01">
-          <span class="sub">Gently shifts each tile’s mean colour toward its patch of the portrait.</span>
-        </div>
+    <div class="panel panel-b">
+      <section id="step3" class="step" aria-labelledby="step3-h">
+        <div class="step-head"><span class="num" aria-hidden="true">3</span><h2 id="step3-h">Tune and export</h2></div>
         <div class="ctrl">
           <div class="ctrl-grid">
             <div>
-              <label for="framingSelect">Portrait framing</label>
-              <select id="framingSelect">
-                <option value="center" selected>Centre</option>
-                <option value="top">Top / north</option>
+              <label for="presetSelect">Size</label>
+              <select id="presetSelect" data-lock></select>
+            </div>
+            <div id="orientationField">
+              <label for="orientationSelect">Orientation</label>
+              <select id="orientationSelect" data-lock>
+                <option value="auto">Match my photo</option>
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
               </select>
             </div>
+          </div>
+          <fieldset id="customSize" class="custom" hidden>
+            <legend class="sr">Custom size</legend>
+            <div><label for="customW">Width</label><input type="number" id="customW" value="60" min="1" step="any" inputmode="decimal" data-lock></div>
+            <div><label for="customH">Height</label><input type="number" id="customH" value="40" min="1" step="any" inputmode="decimal" data-lock></div>
+            <div><label for="customUnit">Unit</label><select id="customUnit" data-lock><option value="cm">cm</option><option value="in">inches</option><option value="px">pixels</option></select></div>
+            <div id="dpiField"><label for="customDpi">DPI</label><input type="number" id="customDpi" value="300" min="72" max="600" step="1" inputmode="numeric" data-lock></div>
+          </fieldset>
+          <p id="sizeError" class="error" role="alert" hidden></p>
+          <span id="sizeHint" class="sub"></span>
+        </div>
+        <div class="ctrl">
+          <div class="row">
+            <label for="detailRange">Tiles along the short side</label>
+            <output id="detailOut" for="detailRange">40</output>
+          </div>
+          <input type="range" id="detailRange" min="16" max="72" value="40" step="1" aria-describedby="tilesHint" data-lock>
+          <span id="tilesHint" class="sub"></span>
+        </div>
+        <div class="ctrl">
+          <div class="row">
+            <label for="blendRange">Main photo blend</label>
+            <output id="blendOut" for="blendRange">44%</output>
+          </div>
+          <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01" aria-describedby="blendHint" data-lock>
+          <span id="blendHint" class="sub">Higher shows more of your main photo. Lower shows more of the tiles.</span>
+        </div>
+        <details class="help more">
+          <summary>More options</summary>
+          <div class="ctrl">
+            <div class="row">
+              <label for="tintRange">Tile tint</label>
+              <output id="tintOut" for="tintRange">45%</output>
+            </div>
+            <input type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01" aria-describedby="tintHint" data-lock>
+            <span id="tintHint" class="sub">Shifts each tile's colour towards the part of the picture it sits on.</span>
+          </div>
+          <div class="ctrl">
+            <label for="framingSelect">If your main photo has to be cropped, keep the</label>
+            <select id="framingSelect" data-lock>
+              <option value="center" selected>Centre</option>
+              <option value="start">Top or left</option>
+              <option value="end">Bottom or right</option>
+            </select>
+          </div>
+          <div class="ctrl">
             <label class="check" for="fairCheck">
-              <input type="checkbox" id="fairCheck" checked>
-              <span>Balance photo folders fairly<small>Gives each folder a balanced share when photos are grouped in subfolders.</small></span>
+              <input type="checkbox" id="fairCheck" checked data-lock>
+              <span>Share tiles fairly between folders and albums<small>Stops one big folder crowding out the others.</small></span>
             </label>
           </div>
-        </div>
-      </div>
+        </details>
 
-      <div class="step">
-        <div class="step-head"><span class="num" aria-hidden="true">4</span><h3>Print render</h3></div>
-        <p class="hint">40 × 50 cm at 300 DPI · 4724 × 5906 px. Best on a desktop browser with the photos loaded; nothing is uploaded.</p>
-        <div class="btns"><button type="button" id="exportBtn" class="primary" disabled>Render print-ready JPEG</button></div>
+        <div class="btns"><button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button></div>
+        <p id="exportHint" class="hint"></p>
         <div id="exportWrap" class="progress-wrap" hidden>
-          <div class="progress-row"><span id="exportStatus" aria-live="polite"></span></div>
-          <progress id="exportProgress" max="100" value="0"></progress>
+          <div class="progress-row"><span id="exportStatus"></span><button type="button" id="cancelExportBtn" class="linkbtn">Cancel</button></div>
+          <progress id="exportProgress" max="100" value="0" aria-labelledby="exportStatus"></progress>
         </div>
         <p id="exportError" class="error" role="alert" hidden></p>
         <div id="outputs" class="outputs" hidden></div>
-      </div>
+      </section>
     </div>
-  </section>
+  </div>
 
   <section class="block" aria-labelledby="how-h">
-    <p class="label">Process</p>
-    <h2 id="how-h">How it’s made</h2>
+    <h2 id="how-h">How it works</h2>
     <ol class="steps">
-      <li><span class="n" aria-hidden="true">1</span><h3>Choose the portrait</h3><p>Pick the target image the mosaic will resolve into. Everything else is chosen to serve it.</p></li>
-      <li><span class="n" aria-hidden="true">2</span><h3>Gather tile photos</h3><p>Choose photos or drop a folder — or .zip archives from a Google Photos download. Folders become optional branches so each branch can get a fair share of the mosaic.</p></li>
-      <li><span class="n" aria-hidden="true">3</span><h3>Prepare the tiles</h3><p>Auto-rotate from EXIF, crop each photo to a square tile biased away from chopping off heads, then de-duplicate burst shots and copies using a 64-bit perceptual dHash. Each survivor is indexed with a 3 × 3 CIELAB colour signature.</p></li>
-      <li><span class="n" aria-hidden="true">4</span><h3>Match by colour</h3><p>Each patch of the portrait is paired with the tile whose signature is closest, balancing usage across photos and branches and avoiding clumping the same photo nearby. A subtle portrait blend and tile tint let the face read clearly from afar.</p></li>
-      <li><span class="n" aria-hidden="true">5</span><h3>Output for print</h3><p>A print-ready JPEG sized for the frame, a web preview for checking the result, a 1:1 close-up to inspect individual tiles, and a portrait-blend comparison strip.</p></li>
+      <li><span class="n" aria-hidden="true">1</span><h3>Prepare</h3><p>Each photo is turned the right way up, cropped to a square that favours the top of tall photos so heads stay in, and compared with the others to leave out duplicates.</p></li>
+      <li><span class="n" aria-hidden="true">2</span><h3>Match</h3><p>Your main photo is divided into a grid. Every square gets the photo whose colours fit best, without using the same one too often or too close together.</p></li>
+      <li><span class="n" aria-hidden="true">3</span><h3>Finish</h3><p>A little of your main photo is blended back in, so it's clear from across the room and still made of real photos up close.</p></li>
     </ol>
   </section>
 
-  <section class="block" aria-labelledby="spec-h">
-    <p class="label">Specification</p>
-    <h2 id="spec-h">The finished piece</h2>
+  <section class="block" aria-labelledby="privacy-h">
+    <h2 id="privacy-h">Privacy</h2>
     <table class="spec">
-      <caption class="sr">Print specification</caption>
+      <caption class="sr">What happens to your photos</caption>
       <tbody>
-        <tr><th scope="row">Print size</th><td>40 × 50 cm</td></tr>
-        <tr><th scope="row">Resolution</th><td>300 DPI</td></tr>
-        <tr><th scope="row">Pixel dimensions</th><td>4724 × 5906 px</td></tr>
-        <tr><th scope="row">Frame</th><td>42.4 × 52.4 × 3 cm</td></tr>
-        <tr><th scope="row">Format</th><td>JPEG with 300 DPI density metadata</td></tr>
-        <tr><th scope="row">Also produced</th><td>Web preview; 1:1 close-up; blend comparison strip</td></tr>
-        <tr><th scope="row">Privacy</th><td>All processing happens in your browser; photos never leave your device</td></tr>
+        <tr><th scope="row">Photos from your device</th><td>They never leave it. Your main photo, files, folders and ZIPs are read and processed in this browser tab.</td></tr>
+        <tr><th scope="row">Google Photos links</th><td>The link goes to this site's small relay, which asks Google for the album and passes small copies of its photos to your browser. The relay doesn't save or log the link or the photos. Google sees requests from the relay, not from you.</td></tr>
+        <tr><th scope="row">Who can open a shared link</th><td>Anyone who has it. You can turn off link sharing in Google Photos as soon as your photos have loaded here.</td></tr>
+        <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code. Close the tab and everything is gone.</td></tr>
       </tbody>
     </table>
-    <p class="note">Mosaic is open source under the MIT licence. Read the code and build notes on <a href="https://github.com/teihoata/photomosaic" rel="noopener">GitHub</a>. The command-line tool handles optional Synology Photos and Google Photos imports; this browser studio is the same core pipeline, ported to JavaScript.</p>
+    <p class="note">Mosaic is open source, so you can <a href="https://github.com/teihoata/photomosaic" rel="noopener">check all of this in the code</a>. It isn't made by or connected with Google.</p>
   </section>
+  </main>
 
   <footer>
-    <span>A project by Marcus Ball</span>
-    <span><a href="https://github.com/teihoata/photomosaic" rel="noopener">GitHub</a> · <a href="https://marcusball.nz">marcusball.nz</a></span>
+    <span>A project by <a href="https://marcusball.nz">Marcus Ball</a></span>
+    <span><a href="https://github.com/teihoata/photomosaic" rel="noopener">Source on GitHub</a></span>
   </footer>
 </div>
 </body>

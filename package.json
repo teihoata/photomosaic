@@ -8,7 +8,9 @@
     "google": "node scripts/google-pull.mjs",
     "prepare-tiles": "node scripts/prepare-tiles.mjs",
     "build": "node scripts/build-mosaic.mjs",
-    "add-text": "node scripts/add-text.mjs"
+    "add-text": "node scripts/add-text.mjs",
+    "web": "STATIC_DIR=web node server/src/node.js",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [
     "photomosaic",
