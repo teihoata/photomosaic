@@ -5,6 +5,8 @@ import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
 import { readZipEntries } from "../web/js/zip.js";
 import { nextBestTile, solveMatch } from "../web/js/match.js";
 import { FIT, cellRect, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "../web/js/viewer.js";
+import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "../web/js/crop.js";
+import { drawCover } from "../web/js/imaging.js";
 import { setJpegDpi } from "../web/js/jpeg-dpi.js";
 import { createAlbumClient, extractAlbumLink, pickSize, resolveApiBase } from "../web/js/album.js";
 import { createServer } from "../server/src/node.js";
@@ -267,4 +269,35 @@ test("only the cells in view are drawn, and a keyboard move scrolls to its cell"
   assert.deepEqual(visibleCells({ scale: 4, x: 0.5, y: 0 }, 40, 40), { c0: 20, c1: 29, r0: 0, r1: 9 });
   const moved = reveal({ scale: 4, x: 0, y: 0 }, cellRect(39, 40, 40), 12);
   assert.deepEqual([moved.x, moved.y], [0.75, 0]);
+});
+
+test("a crop never shows an empty edge", () => {
+  assert.deepEqual(cropRect(4000, 3000, 1, CENTRED), { x: 500, y: 0, w: 3000, h: 3000 });
+  for (const crop of [{ cx: -5, cy: 9, zoom: 0.1 }, { cx: 2, cy: -1, zoom: 99 }, { cx: 0.9, cy: 0.1, zoom: 2.5 }]) {
+    for (const aspect of [0.46, 0.8, 1, 1.78]) {
+      const r = cropRect(4000, 3000, aspect, crop);
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= 4000.001 && r.y + r.h <= 3000.001, `${aspect} ${JSON.stringify(r)}`);
+      assert.ok(Math.abs(r.w / r.h - aspect) < 1e-9);
+    }
+  }
+  assert.equal(clampCrop({ cx: 0.5, cy: 0.5, zoom: 99 }, 100, 100, 1).zoom, 4);
+});
+
+test("dragging and zooming the photo move the window the right way", () => {
+  const right = dragCrop(CENTRED, 0.1, 0, 4000, 3000, 1);
+  assert.ok(right.cx < 0.5 && right.cy === 0.5, "dragging the photo right shows more of its left");
+  const zoomed = zoomCrop(CENTRED, 2, 0.25, 0.25, 4000, 3000, 1);
+  const r = cropRect(4000, 3000, 1, zoomed);
+  assert.deepEqual([r.x + r.w * 0.25, r.y + r.h * 0.25], [1250, 750]);
+});
+
+test("the old framing words still crop as before", () => {
+  const drawn = (framing) => {
+    let args;
+    drawCover({ drawImage: (...a) => (args = a.slice(1, 5)) }, {}, 4000, 3000, 0, 0, 100, 100, framing);
+    return args;
+  };
+  assert.deepEqual(drawn("start"), [0, 0, 3000, 3000]);
+  assert.deepEqual(drawn("end"), [1000, 0, 3000, 3000]);
+  assert.deepEqual(drawn("center"), drawn(CENTRED));
 });

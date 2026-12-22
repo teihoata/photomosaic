@@ -127,11 +127,12 @@
           <button type="button" id="showTargetBtn" class="small" disabled>Show original</button>
         </figcaption>
         <div id="viewTools" class="view-tools" hidden>
-          <span class="sub">Zoom in and tap a tile to see its photo.</span>
+          <span id="viewHint" class="sub"></span>
           <span class="view-buttons">
             <button type="button" id="zoomOutBtn" class="small" aria-label="Zoom out">−</button>
             <button type="button" id="zoomInBtn" class="small" aria-label="Zoom in">+</button>
             <button type="button" id="zoomFitBtn" class="small">Fit</button>
+            <button type="button" id="cropResetBtn" class="small" hidden>Reset</button>
           </span>
         </div>
         <p id="previewStatus" class="preview-status" role="status"></p>
@@ -192,14 +193,6 @@
             </div>
             <input type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01" aria-describedby="tintHint" data-lock>
             <span id="tintHint" class="sub">Shifts each tile's colour towards the part of the picture it sits on.</span>
-          </div>
-          <div class="ctrl">
-            <label for="framingSelect">If your main photo has to be cropped, keep the</label>
-            <select id="framingSelect" data-lock>
-              <option value="center" selected>Centre</option>
-              <option value="start">Top or left</option>
-              <option value="end">Bottom or right</option>
-            </select>
           </div>
           <div class="ctrl">
             <label class="check" for="fairCheck">

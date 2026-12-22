@@ -2,6 +2,7 @@
  * Browser-side image preparation, colour finishing and canvas helpers.
  */
 import { rgb3x3ToLabVector } from "./color.js";
+import { cropRect } from "./crop.js";
 
 export const IMAGE_EXTS = new Set([
   "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif",
@@ -109,10 +110,18 @@ export async function decodeImage(blob) {
   }
 }
 
-/** Cover-crop into a destination rectangle. Framing keeps the "start" (top or left), "center" or "end". */
+/**
+ * Cover-crop into a destination rectangle. Framing is a crop {cx, cy, zoom}
+ * (see crop.js), or "start" (top or left), "center" or "end".
+ */
 export function drawCover(ctx, drawable, sw, sh, dx, dy, dw, dh, framing = "center") {
   const srcAspect = sw / sh;
   const dstAspect = dw / dh;
+  if (typeof framing === "object") {
+    const r = cropRect(sw, sh, dstAspect, framing);
+    ctx.drawImage(drawable, r.x, r.y, r.w, r.h, dx, dy, dw, dh);
+    return;
+  }
   let cw = sw;
   let ch = sh;
   let cx = 0;

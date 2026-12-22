@@ -18,6 +18,7 @@ import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, reso
 import { renderOutputs } from "./export.js";
 import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
 import { attachGestures } from "./gestures.js";
+import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
 
 const TILE_PREP_PX = 200;
@@ -43,7 +44,7 @@ const state = {
   detail: 40,
   blend: 0.44,
   tint: 0.45,
-  framing: "center",
+  crop: CENTRED,
   fair: true,
   solved: null,
   solveActive: false,
@@ -60,6 +61,8 @@ const state = {
   totalSkipped: 0,
   outputUrls: [],
   previewRaf: 0,
+  targetRaf: 0,
+  cropMoved: false,
   view: FIT,
   pins: new Map(), // cell -> { tile, tried } for "Use a different photo here"
   pinsKey: "",
@@ -112,7 +115,22 @@ function grid() {
 
 function currentSolveKey() {
   const { widthPx, heightPx } = state.size;
-  return [state.detail, widthPx, heightPx, state.framing, state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
+  return [state.detail, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
+}
+
+function cropKey() {
+  const { cx, cy, zoom } = state.crop;
+  return [cx, cy, zoom];
+}
+
+/** The print's width over height. Preview, matching and export all crop to this one shape. */
+const printAspect = () => state.size.widthPx / state.size.heightPx;
+
+/** The chosen crop of the main photo, stretched over a destination rectangle. */
+function drawTarget(ctx, dx, dy, dw, dh) {
+  const { bitmap, width, height } = state.target;
+  const r = cropRect(width, height, printAspect(), state.crop);
+  ctx.drawImage(bitmap, r.x, r.y, r.w, r.h, dx, dy, dw, dh);
 }
 
 function hasCurrentSolution() {
@@ -165,12 +183,22 @@ function refreshButtons() {
   els.clearLibBtn.disabled = busy || state.tiles.length === 0;
   els.cancelPrepBtn.disabled = !state.importing || state.importing.signal.aborted;
   els.cancelExportBtn.disabled = !state.exporting || state.exporting.signal.aborted;
-  els.showTargetBtn.disabled = busy || !hasCurrentSolution();
+  els.showTargetBtn.disabled = busy || !state.target;
   els.showTargetBtn.textContent = state.showTarget ? "Show mosaic" : "Show original";
-  els.viewTools.hidden = !hasCurrentSolution();
-  els.previewCanvas.style.touchAction = state.view.scale > 1 ? "none" : "pan-y";
-  els.previewCanvas.classList.toggle("zoomed", state.view.scale > 1);
-  els.zoomOutBtn.disabled = els.zoomFitBtn.disabled = state.view.scale <= 1;
+  const grab = state.showTarget || state.view.scale > 1;
+  els.viewTools.hidden = state.showTarget ? !state.target : !hasCurrentSolution();
+  els.viewHint.textContent = state.showTarget
+    ? "Drag and zoom your photo to place it in the frame."
+    : "Zoom in and tap a tile to see its photo. To move your main photo, choose Show original.";
+  els.previewCanvas.style.touchAction = grab ? "none" : "pan-y";
+  els.previewCanvas.classList.toggle("zoomed", grab);
+  const zoom = state.showTarget ? state.crop.zoom : state.view.scale;
+  els.zoomOutBtn.disabled = isBusy() || zoom <= 1;
+  els.zoomInBtn.disabled = isBusy();
+  els.zoomFitBtn.hidden = state.showTarget;
+  els.zoomFitBtn.disabled = zoom <= 1;
+  els.cropResetBtn.hidden = !state.showTarget;
+  els.cropResetBtn.disabled = isBusy() || (state.crop.cx === 0.5 && state.crop.cy === 0.5 && state.crop.zoom === 1);
   els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
@@ -261,6 +289,7 @@ function setTarget(target) {
   state.targetVersion++;
   state.previewCache = null;
   state.showTarget = false;
+  state.crop = CENTRED;
   els.targetName.textContent = target ? target.name : "Drop a photo here, or click to choose";
   els.targetMeta.textContent = target
     ? `${num(target.width)} × ${num(target.height)} px. Click to change it.`
@@ -581,7 +610,7 @@ function buildCellLabs(cols, rows) {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, bw, bh, state.framing);
+  drawTarget(ctx, 0, 0, bw, bh);
   const img = ctx.getImageData(0, 0, bw, bh);
   gradeTargetImageData(img.data);
   const data = img.data;
@@ -625,7 +654,7 @@ function scheduleSolve(delay = 0) {
   state.solveStopped = false;
   if (state.target && state.tiles.length > 0) {
     state.solveActive = true;
-    showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
+    if (!state.showTarget) showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
     setPreviewStatus("Matching photos…");
     state.solveTimer = setTimeout(runSolve, delay);
   }
@@ -685,7 +714,7 @@ function runSolve() {
     if (reqId !== state.solveReq) return;
     if (msg.type === "progress") {
       const pct = Math.round((msg.step / msg.total) * 100);
-      showPlaceholder(`Matching ${num(totalCells)} tiles… ${pct}%`, { pct, action: "Cancel" });
+      if (!state.showTarget) showPlaceholder(`Matching ${num(totalCells)} tiles… ${pct}%`, { pct, action: "Cancel" });
     } else if (msg.type === "result") {
       terminateWorker();
       state.solveActive = false;
@@ -733,7 +762,7 @@ function buildPreviewFrame({ id, cols, rows, assigned }) {
   }
   const baseClean = ctx.getImageData(0, 0, W, H);
   ctx.imageSmoothingQuality = "high";
-  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, W, H, state.framing);
+  drawTarget(ctx, 0, 0, W, H);
   const gradedTargetData = ctx.getImageData(0, 0, W, H);
   gradeTargetImageData(gradedTargetData.data);
   canvas.width = 0;
@@ -741,20 +770,88 @@ function buildPreviewFrame({ id, cols, rows, assigned }) {
   return { solvedId: id, W, H, cols, rows, tilePx, baseClean, gradedTargetData };
 }
 
+/** The main photo alone, placed as it will print. Works before and during matching. */
+function renderTarget() {
+  if (!state.target) return;
+  const W = PREVIEW_TARGET_WIDTH;
+  const H = Math.round(W / printAspect());
+  const display = els.previewCanvas;
+  if (display.width !== W || display.height !== H) {
+    display.width = W;
+    display.height = H;
+  }
+  const ctx = display.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingQuality = "high";
+  drawTarget(ctx, 0, 0, W, H);
+  const img = ctx.getImageData(0, 0, W, H);
+  gradeTargetImageData(img.data);
+  ctx.putImageData(img, 0, 0);
+  els.previewPlaceholder.hidden = true;
+  display.setAttribute("aria-label", "Your main photo in the print frame. Drag or use the arrow keys to move it, plus and minus to zoom, 0 to reset.");
+  els.previewCaption.innerHTML = "<i>Your main photo</i>, as it will be cropped.";
+}
+
+function redrawTargetSoon() {
+  if (state.targetRaf) return;
+  state.targetRaf = requestAnimationFrame(() => {
+    state.targetRaf = 0;
+    if (state.showTarget) renderTarget();
+  });
+}
+
+/** Move or zoom the main photo. The mosaic is matched again once it stops moving. */
+function setCrop(crop) {
+  if (crop.cx === state.crop.cx && crop.cy === state.crop.cy && crop.zoom === state.crop.zoom) return false;
+  state.crop = crop;
+  state.cropMoved = true;
+  redrawTargetSoon();
+  refreshButtons();
+  return true;
+}
+
+function commitCrop(delay = 0) {
+  if (!state.cropMoved) return;
+  state.cropMoved = false;
+  clearOutputs();
+  els.exportWrap.hidden = true;
+  scheduleSolve(delay);
+}
+
+const canCrop = () => Boolean(state.showTarget && state.target && !isBusy());
+const photoShape = () => [state.target.width, state.target.height, printAspect()];
+const dragPhoto = (du, dv) => canCrop() && setCrop(dragCrop(state.crop, du, dv, ...photoShape()));
+const zoomPhoto = (factor, u = 0.5, v = 0.5) => canCrop() && setCrop(zoomCrop(state.crop, factor, u, v, ...photoShape()));
+
+function resetCrop() {
+  if (!canCrop()) return;
+  setCrop(clampCrop(CENTRED, ...photoShape()));
+  commitCrop();
+}
+
+function onCropKey(e) {
+  const step = e.shiftKey ? 0.1 : 0.02;
+  const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (move) dragPhoto(...move);
+  else if (e.key === "+" || e.key === "=") zoomPhoto(1.15);
+  else if (e.key === "-") zoomPhoto(1 / 1.15);
+  else if (e.key === "0") resetCrop();
+  else return;
+  e.preventDefault();
+  commitCrop(500);
+}
+
 function renderPreview() {
-  if (!hasCurrentSolution()) return;
+  if (state.showTarget) renderTarget();
+  if (!hasCurrentSolution()) return refreshButtons();
   const { solved } = state;
   if (!state.previewCache || state.previewCache.solvedId !== solved.id) state.previewCache = buildPreviewFrame(solved);
-  drawPreview();
-  els.previewPlaceholder.hidden = true;
-  els.previewCanvas.setAttribute(
-    "aria-label",
-    state.showTarget
-      ? "Your main photo, cropped to the chosen size"
-      : `Mosaic preview, ${solved.cols} by ${solved.rows} tiles. Arrow keys pick a tile, Enter opens it, plus and minus zoom.`
-  );
   els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles`;
-  els.previewCaption.innerHTML = state.showTarget ? "<i>Your main photo</i>, cropped to fit." : `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
+  if (!state.showTarget) {
+    drawPreview();
+    els.previewPlaceholder.hidden = true;
+    els.previewCanvas.setAttribute("aria-label", `Mosaic preview, ${solved.cols} by ${solved.rows} tiles. Arrow keys pick a tile, Enter opens it, plus and minus zoom.`);
+    els.previewCaption.innerHTML = `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
+  }
   let used = 0;
   let most = 0;
   for (const u of solved.usage) {
@@ -781,10 +878,10 @@ function finishedFrame(frame) {
 }
 
 function drawPreview() {
-  if (!hasCurrentSolution() || !state.previewCache) return;
+  if (state.showTarget || !hasCurrentSolution() || !state.previewCache) return;
   const frame = finishedFrame(state.previewCache);
   const display = els.previewCanvas;
-  const zoomed = !state.showTarget && state.view.scale > 1;
+  const zoomed = state.view.scale > 1;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const W = zoomed ? Math.round(display.clientWidth * dpr) || frame.W : frame.W;
   const H = zoomed ? Math.round(display.clientHeight * dpr) || frame.H : frame.H;
@@ -793,10 +890,6 @@ function drawPreview() {
     display.height = H;
   }
   const ctx = display.getContext("2d");
-  if (state.showTarget) {
-    ctx.putImageData(frame.gradedTargetData, 0, 0);
-    return;
-  }
   if (!zoomed) ctx.putImageData(frame.pixels, 0, 0);
   else drawZoomed(ctx, frame, W, H);
   if (state.cursor >= 0) {
@@ -867,7 +960,7 @@ function detailCell(bitmap, c, r, cols, rows, n) {
   const under = makeCanvas(n, n);
   const tctx = under.getContext("2d", { willReadFrequently: true });
   tctx.imageSmoothingQuality = "high";
-  drawCover(tctx, state.target.bitmap, state.target.width, state.target.height, -c * n, -r * n, cols * n, rows * n, state.framing);
+  drawTarget(tctx, -c * n, -r * n, cols * n, rows * n);
   const mosaic = mctx.getImageData(0, 0, n, n);
   finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, state.blend, state.tint);
   mctx.putImageData(mosaic, 0, 0);
@@ -928,6 +1021,7 @@ function panView(du, dv) {
 }
 
 function onPreviewKey(e) {
+  if (canCrop()) return onCropKey(e);
   if (!canExplore()) return;
   const { cols, rows } = state.solved;
   const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -975,7 +1069,7 @@ function fillCard() {
 
 function pinKey() {
   const { cols, rows } = grid();
-  return [cols, rows, state.size.widthPx, state.size.heightPx, state.framing, state.targetVersion].join("|");
+  return [cols, rows, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
 }
 
 /** Overrides as [cell, tile index], dropped (and said so) if the picture under them changed. */
@@ -1069,14 +1163,21 @@ function forgetCuration() {
 
 function wireViewer() {
   attachGestures(els.previewCanvas, {
-    pan: panView,
-    zoom: zoomView,
+    pan: (du, dv) => (state.showTarget ? dragPhoto(du, dv) : panView(du, dv)),
+    zoom: (factor, u, v) => (state.showTarget ? zoomPhoto(factor, u, v) : zoomView(factor, u, v)),
     tap: (u, v) => canExplore() && openCard(hitCell(state.view, u, v, state.solved.cols, state.solved.rows)),
-    end: () => {},
+    // A wheel has no release, so wait for it to settle.
+    end: () => commitCrop(350),
   });
   els.previewCanvas.addEventListener("keydown", onPreviewKey);
-  els.zoomInBtn.addEventListener("click", () => zoomView(1.6));
-  els.zoomOutBtn.addEventListener("click", () => zoomView(1 / 1.6));
+  for (const [btn, factor] of [[els.zoomInBtn, 1.6], [els.zoomOutBtn, 1 / 1.6]]) {
+    btn.addEventListener("click", () => {
+      if (!state.showTarget) return zoomView(factor);
+      zoomPhoto(factor > 1 ? 1.2 : 1 / 1.2);
+      commitCrop(500);
+    });
+  }
+  els.cropResetBtn.addEventListener("click", resetCrop);
   els.zoomFitBtn.addEventListener("click", () => setView(FIT));
   els.swapTileBtn.addEventListener("click", swapTile);
   els.removeTileBtn.addEventListener("click", removeTile);
@@ -1146,7 +1247,7 @@ async function exportFiles() {
   try {
     const files = await renderOutputs({
       target: state.target,
-      framing: state.framing,
+      crop: state.crop,
       tiles: state.tiles,
       solved: state.solved,
       size: state.size,
@@ -1270,10 +1371,12 @@ function wireUi() {
 
   els.presetSelect.addEventListener("change", () => {
     state.preset = els.presetSelect.value;
+    state.crop = CENTRED;
     applySize();
   });
   els.orientationSelect.addEventListener("change", () => {
     state.orientation = els.orientationSelect.value;
+    state.crop = CENTRED;
     applySize();
   });
   for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", applySize);
@@ -1281,16 +1384,19 @@ function wireUi() {
   wireRange(els.detailRange, "detail", () => scheduleSolve(180));
   wireRange(els.blendRange, "blend", requestPreviewRender);
   wireRange(els.tintRange, "tint", requestPreviewRender);
-  els.framingSelect.addEventListener("change", () => {
-    state.framing = els.framingSelect.value;
-    scheduleSolve();
-  });
   els.fairCheck.addEventListener("change", () => {
     state.fair = els.fairCheck.checked;
     scheduleSolve();
   });
   els.showTargetBtn.addEventListener("click", () => {
+    commitCrop();
     state.showTarget = !state.showTarget;
+    refreshButtons();
+    if (!state.showTarget && state.solveActive) showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
+    else if (!state.showTarget && !hasCurrentSolution()) {
+      if (state.solveStopped) showPlaceholder("Matching stopped.", { action: "Match again" });
+      else refreshPlaceholder();
+    }
     renderPreview();
   });
   els.exportBtn.addEventListener("click", exportFiles);

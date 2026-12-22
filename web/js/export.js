@@ -94,7 +94,7 @@ async function blendStrip(frame, tint, step) {
  *
  * @returns {Promise<{kind:string,blob:Blob,filename:string,label:string}[]>}
  */
-export async function renderOutputs({ target, framing, tiles, solved, size, blend, tint, frame, signal, onProgress }) {
+export async function renderOutputs({ target, crop, tiles, solved, size, blend, tint, frame, signal, onProgress }) {
   const step = async (text, pct) => {
     onProgress(text, pct);
     await yieldToBrowser();
@@ -119,7 +119,7 @@ export async function renderOutputs({ target, framing, tiles, solved, size, blen
 
       const targetRow = makeCanvas(W, h);
       const tctx = smoothContext(targetRow, { willReadFrequently: true });
-      drawCover(tctx, target.bitmap, target.width, target.height, 0, -y, W, H, framing);
+      drawCover(tctx, target.bitmap, target.width, target.height, 0, -y, W, H, crop);
       const tileRow = makeCanvas(W, h);
       const mctx = smoothContext(tileRow, { willReadFrequently: true });
 
