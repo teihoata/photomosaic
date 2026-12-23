@@ -162,7 +162,7 @@ npm run synology -- --url https://nas.local:5001 --space both --original
 npm run google -- "https://photos.app.goo.gl/..."
 ```
 
-Downloads images from a shared album into `photos/google/`, naming files by a hash of their URL so re-running only fetches new ones.
+Downloads every photo (videos are left out) from a shared album into `photos/google/`, naming files by a hash of their URL so re-running only fetches new ones.
 
 ## Tuning the build
 
