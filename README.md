@@ -22,6 +22,8 @@ Before you export you can:
 - **Place your main photo:** choose **Show original**, then drag and zoom it inside the print frame.
 - **Add a border and caption:** a white border, with an optional line of words under the mosaic.
 
+Your work is saved in the browser as you go (one mosaic per browser, on that device only, at most 150 MB of photos, the oldest unused left out first). After a reload, **Carry on** brings it back without loading the album again; **Forget this mosaic** deletes it.
+
 Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.
 
 The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make.

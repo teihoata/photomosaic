@@ -47,6 +47,15 @@
   <p id="crash" class="error" role="alert" hidden>Something went wrong and the page may not work properly. <a href="">Reload the page</a> to start again.</p>
   <p id="unsupported" class="error">This page needs an up-to-date browser with JavaScript turned on. Try the latest Chrome, Edge, Firefox or Safari.</p>
 
+  <div id="resumeBar" class="resume" role="region" aria-labelledby="resumeText" hidden>
+    <p id="resumeText"></p>
+    <div class="btns">
+      <button type="button" id="resumeBtn" class="primary" data-lock>Carry on</button>
+      <button type="button" id="freshBtn" data-lock>Start fresh</button>
+    </div>
+    <p class="sub">Saved on this device only. Start fresh keeps it until you make a new mosaic.</p>
+  </div>
+
   <div id="studio" class="studio empty" tabindex="-1">
     <div class="panel panel-a">
       <section id="step1" class="step" aria-labelledby="step1-h">
@@ -137,6 +146,7 @@
         </div>
         <p id="previewStatus" class="preview-status" role="status"></p>
         <p id="curateNote" class="hint" role="status" hidden></p>
+        <p id="savedRow" class="hint" hidden><span id="savedText" role="status"></span> <button type="button" id="forgetBtn" class="linkbtn">Forget this mosaic</button></p>
       </figure>
     </div>
 
@@ -250,7 +260,8 @@
         <tr><th scope="row">Photos from your device</th><td>They never leave it. Your main photo, files, folders and ZIPs are read and processed in this browser tab.</td></tr>
         <tr><th scope="row">Google Photos links</th><td>The link goes to this site's small relay, which asks Google for the album and passes small copies of its photos to your browser. The relay doesn't save or log the link or the photos. Google sees requests from the relay, not from you.</td></tr>
         <tr><th scope="row">Who can open a shared link</th><td>Anyone who has it. You can turn off link sharing in Google Photos as soon as your photos have loaded here.</td></tr>
-        <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code. Close the tab and everything is gone.</td></tr>
+        <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code.</td></tr>
+        <tr><th scope="row">Saved work</th><td>Your latest mosaic is saved in this browser, on this device only, so you can carry on later: the main photo, small copies of the tile photos, the album link and your settings. <b>Forget this mosaic</b> deletes it. On a shared computer, use it before you leave.</td></tr>
       </tbody>
     </table>
     <p class="note">Mosaic is open source, so you can <a href="https://github.com/teihoata/photomosaic" rel="noopener">check all of this in the code</a>. It isn't made by or connected with Google.</p>

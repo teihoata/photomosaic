@@ -6,7 +6,7 @@
 import { rgb3x3ToLabVector } from "./color.js";
 import {
   makeCanvas, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
-  prepareTileImage, gradeTargetImageData, finishCellData, finishFullFrame,
+  prepareTileImage, makeThumb, gradeTargetImageData, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { readZipEntries } from "./zip.js";
 import { makeDemoData } from "./demo.js";
@@ -21,6 +21,7 @@ import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
 import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
+import { BUDGET, createProjectStore, serialise } from "./project-store.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
@@ -72,6 +73,7 @@ const state = {
   pinsKey: "",
   cursor: -1, // tile picked with the keyboard or shown in the card
   cardCell: -1,
+  album: null, // {link, title} of the last album loaded
 };
 
 // --- Small helpers ---------------------------------------------------------
@@ -222,6 +224,7 @@ function refreshButtons() {
     : state.target && state.tiles.length > 0
       ? "Ready once the preview has finished."
       : nextStepText();
+  scheduleSave();
   els.step1.classList.toggle("done", Boolean(state.target));
   els.step2.classList.toggle("done", state.tiles.length > 0);
   els.studio.classList.toggle("empty", !state.target && state.tiles.length === 0);
@@ -307,6 +310,7 @@ function setTarget(target) {
   if (state.target) state.target.close();
   state.target = target;
   state.targetVersion++;
+  saving.forgotten = false;
   state.previewCache = null;
   state.showTarget = false;
   state.crop = CENTRED;
@@ -335,6 +339,8 @@ async function setTargetFile(file, { demo = false } = {}) {
   if (!demo) clearDemo();
   setTarget({
     name: file.name || "Main photo",
+    blob: file,
+    key: `target-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     bitmap: decoded.drawable,
     width: decoded.width,
     height: decoded.height,
@@ -494,6 +500,7 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
   state.tiles.push(...accepted);
   state.totalDupes += duplicates.length;
   state.tileVersion++;
+  saving.forgotten = false;
   recomputeGroups();
   return { added: accepted.length, duplicates: duplicates.length, failed, heic, firstError };
 }
@@ -567,6 +574,7 @@ async function addAlbum(text) {
     if (result.failed) notes.push(`${plural(result.failed, "photo")} couldn't be loaded. Import the album again to retry.`);
     if (album.truncated) notes.push(`Only the first ${num(MAX_ALBUM_PHOTOS)} were used.`);
     els.albumLink.value = "";
+    if (result.added) state.album = { link, title: album.title };
     finishImport(result, { notes });
   });
 }
@@ -584,6 +592,7 @@ function clearLibrary() {
   state.totalDupes = 0;
   state.totalSkipped = 0;
   state.isDemo = false;
+  state.album = null;
   forgetCuration();
   els.previewMeta.textContent = "";
   els.importNote.hidden = true;
@@ -1342,6 +1351,246 @@ async function exportFiles() {
   }
 }
 
+// --- Saved work ------------------------------------------------------------
+const SAVE_DELAY = 900;
+const store = createProjectStore();
+const saving = {
+  offer: null, // what is waiting for Carry on or Start fresh
+  checked: false,
+  failed: false,
+  forgotten: false,
+  timer: 0,
+  signature: "",
+};
+
+const ddmmyyyy = (ms) => {
+  const d = new Date(ms);
+  return [d.getDate(), d.getMonth() + 1, d.getFullYear()].map((n) => String(n).padStart(2, "0")).join("/");
+};
+
+function settings() {
+  const { preset, orientation, detail, blend, tint, borderStyle, borderMm, caption, fair, crop } = state;
+  const custom = { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value };
+  return { preset, orientation, custom, detail, blend, tint, borderStyle, borderMm, caption, fair, crop };
+}
+
+/** What would be saved, in short, or "" while there is nothing settled to save. */
+function saveSignature() {
+  if (!saving.checked || saving.offer || saving.failed || saving.forgotten) return "";
+  if (!state.target || !state.tiles.length || isBusy() || state.solveActive || state.cropMoved) return "";
+  const solved = hasCurrentSolution() ? state.solved.id : 0;
+  return JSON.stringify([settings(), state.targetVersion, state.tileVersion, solved, state.album?.link, state.isDemo]);
+}
+
+/** Save a moment after the last change. */
+function scheduleSave() {
+  const signature = saveSignature();
+  if (signature === saving.signature) return;
+  clearTimeout(saving.timer);
+  saving.timer = signature ? setTimeout(saveNow, SAVE_DELAY) : 0;
+}
+
+async function saveNow() {
+  clearTimeout(saving.timer);
+  saving.timer = 0;
+  const signature = saveSignature();
+  if (!signature || signature === saving.signature) return;
+  saving.signature = signature;
+  try {
+    const project = serialise({
+      target: state.target,
+      tiles: state.tiles,
+      solved: hasCurrentSolution() ? state.solved : null,
+      pins: state.pinsKey === pinKey() ? state.pins : null,
+      settings: settings(),
+      album: state.album,
+      isDemo: state.isDemo,
+    });
+    const written = await store.save(project);
+    // Forgotten while this save was in flight.
+    if (saving.forgotten) return void (await store.forget());
+    const left = state.tiles.length - project.record.tiles.length;
+    showSaved(
+      !written
+        ? "The demo isn't saved, so your saved mosaic is left as it was."
+        : left > 0
+          ? `Saved on this device only. ${plural(left, "unused photo")} didn't fit in the ${BUDGET / 1024 / 1024} MB limit.`
+          : "Saved on this device only.",
+      written
+    );
+  } catch (err) {
+    console.warn("Couldn't save the mosaic:", err?.name || err);
+    saveFailed();
+  }
+}
+
+/** Said once; after this the page carries on without saving. */
+function saveFailed() {
+  saving.failed = true;
+  showSaved("This browser wouldn't save your mosaic (private browsing, or storage is full). Everything still works, but closing the page loses it.", false);
+}
+
+function showSaved(text, canForget) {
+  els.savedRow.hidden = false;
+  els.savedText.textContent = text;
+  els.forgetBtn.hidden = !canForget;
+}
+
+async function checkSaved() {
+  try {
+    saving.offer = await store.peek();
+  } catch (err) {
+    console.warn("Saved work isn't available:", err?.name || err);
+    saving.failed = true;
+  }
+  saving.checked = true;
+  if (saving.offer) {
+    const what = saving.offer.isDemo ? "the demo mosaic" : "your mosaic";
+    els.resumeText.textContent = `Carry on with ${what} from ${ddmmyyyy(saving.offer.savedAt)}?`;
+    els.resumeBar.hidden = false;
+    // A reload restores the old scroll position, which can leave the bar off screen.
+    els.resumeBar.scrollIntoView({ block: "nearest" });
+  }
+  // Without storage, say so as soon as there is something to lose.
+  if (saving.failed) showSaved("This browser can't save your mosaic, so closing the page loses it.", false);
+  refreshButtons();
+}
+
+function closeOffer() {
+  saving.offer = null;
+  els.resumeBar.hidden = true;
+}
+
+async function carryOn() {
+  if (isBusy()) return;
+  const own = !state.isDemo && (state.target || state.tiles.length > 0);
+  if (own && !window.confirm("Replace what is on screen with your saved mosaic?")) return;
+  await runImport(async (signal) => {
+    showPrep("Opening your saved mosaic…");
+    const saved = await store.load();
+    if (!saved) {
+      closeOffer();
+      throw new Error("That saved mosaic couldn't be opened. Start a new one.");
+    }
+    const photo = await decodeImage(saved.target.blob);
+    const open = async (tile) => {
+      const bitmap = await createImageBitmap(tile.blob);
+      try {
+        return { ...tile, thumb: await makeThumb(bitmap) };
+      } finally {
+        bitmap.close();
+      }
+    };
+    const loaded = await runPool(saved.tiles, 8, open, {
+      signal,
+      onDone: (done) => showPrep(`Opening photo ${num(done)} of ${num(saved.tiles.length)}`, (done / saved.tiles.length) * 100),
+    });
+    if (signal.aborted) {
+      photo.close();
+      for (const tile of loaded) if (tile) closeIfPossible(tile.thumb);
+      signal.throwIfAborted();
+    }
+    applySaved(saved, photo, loaded);
+    closeOffer();
+    showSaved("Saved on this device only.", true);
+  });
+}
+
+/** Put the studio back as it was, without matching again when the mosaic is intact. */
+function applySaved(saved, photo, loaded) {
+  const s = saved.settings;
+  clearLibrary();
+  clearOutputs();
+  els.exportWrap.hidden = true;
+  Object.assign(state, {
+    preset: s.preset, orientation: s.orientation, detail: s.detail, blend: s.blend, tint: s.tint,
+    borderStyle: s.borderStyle, borderMm: s.borderMm, caption: s.caption, fair: s.fair,
+  });
+  els.presetSelect.value = s.preset;
+  els.orientationSelect.value = s.orientation;
+  els.customW.value = s.custom.w;
+  els.customH.value = s.custom.h;
+  els.customUnit.value = s.custom.unit;
+  els.customDpi.value = s.custom.dpi;
+  els.detailRange.value = s.detail;
+  els.blendRange.value = s.blend;
+  els.tintRange.value = s.tint;
+  els.borderSelect.value = s.borderStyle;
+  els.borderRange.value = s.borderMm;
+  els.borderOut.textContent = `${s.borderMm} mm`;
+  els.captionInput.value = s.caption;
+  els.fairCheck.checked = s.fair;
+
+  setTarget({
+    name: saved.target.name,
+    key: saved.target.key,
+    blob: saved.target.blob,
+    bitmap: photo.drawable,
+    width: photo.width,
+    height: photo.height,
+    close: photo.close,
+  });
+  state.crop = s.crop;
+  const intact = loaded.every(Boolean);
+  state.tiles = loaded.filter(Boolean);
+  state.tileVersion++;
+  recomputeGroups();
+  state.isDemo = saved.isDemo;
+  state.album = saved.album;
+  if (saved.album) els.albumLink.value = saved.album.link;
+
+  applySize("");
+  // Pins were saved against the tile objects as they were read, so match by key.
+  const byKey = new Map(state.tiles.map((t) => [t.key, t]));
+  for (const [cell, pin] of saved.pins) {
+    const tile = byKey.get(pin.tile.key);
+    if (tile) state.pins.set(cell, { tile, tried: new Set([...pin.tried].map((t) => byKey.get(t.key)).filter(Boolean)) });
+  }
+  state.pinsKey = pinKey();
+
+  const { cols, rows, total } = grid();
+  const s2 = saved.solved;
+  if (intact && s2 && s2.cols === cols && s2.rows === rows) {
+    stopSolve();
+    const usage = new Array(state.tiles.length).fill(0);
+    for (const i of s2.assigned) usage[i]++;
+    state.solved = {
+      id: ++state.solveDoneSeq, key: currentSolveKey(), cols, rows, totalCells: total,
+      assigned: s2.assigned, usage, cellLabs: buildCellLabs(cols, rows),
+    };
+    state.previewCache = null;
+    renderPreview();
+  }
+  updateLibraryStats();
+  refreshPlaceholder();
+}
+
+async function forgetSaved() {
+  if (!window.confirm("Delete the saved copy of this mosaic from this device?")) return;
+  clearTimeout(saving.timer);
+  saving.forgotten = true;
+  saving.signature = "";
+  try {
+    await store.forget();
+    showSaved("Forgotten. The saved copy is deleted, and what's on screen is no longer saved.", false);
+  } catch (err) {
+    console.warn("Couldn't delete the saved mosaic:", err?.name || err);
+    showSaved("Couldn't delete the saved copy. Clear this site's data in your browser's settings.", true);
+  }
+}
+
+function wireSaved() {
+  els.resumeBtn.addEventListener("click", carryOn);
+  // The old save stays until a new mosaic replaces it.
+  els.freshBtn.addEventListener("click", () => {
+    closeOffer();
+    refreshButtons();
+  });
+  els.forgetBtn.addEventListener("click", forgetSaved);
+  // Phones may drop a hidden tab without warning, so don't wait out the delay.
+  document.addEventListener("visibilitychange", () => document.hidden && saving.timer && saveNow());
+}
+
 // --- Event wiring ----------------------------------------------------------
 function wireDropZone(el, onDrop) {
   for (const ev of ["dragenter", "dragover"]) {
@@ -1497,6 +1746,7 @@ function wireUi() {
   });
 
   wireViewer();
+  wireSaved();
 
   // Last resort: say so rather than leaving a page that quietly stopped.
   const crashed = () => {
@@ -1523,6 +1773,7 @@ if (typeof Worker === "function" && typeof createImageBitmap === "function" && t
   wireUi();
   applySize();
   refreshPlaceholder();
+  checkSaved();
   els.unsupported.hidden = true;
 } else {
   els.studio.hidden = true;

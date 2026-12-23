@@ -192,6 +192,20 @@ function labFromCanvas(tileCanvas) {
   return rgb3x3ToLabVector(raw);
 }
 
+/** The small copy of a tile that the preview is drawn from. */
+export async function makeThumb(source) {
+  const canvas = makeCanvas(48, 48);
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "medium";
+  ctx.drawImage(source, 0, 0, 48, 48);
+  try {
+    return await createImageBitmap(canvas);
+  } catch {
+    return canvas;
+  }
+}
+
 /**
  * Crop a decoded photo to a square tile (portrait biased 15% from top,
  * landscape centre), encode a compact JPEG blob, and compute dHash, LAB
@@ -216,17 +230,7 @@ export async function prepareTileImage(decoded, tilePx = 200) {
   const dhash = dHashFromCanvas(tileCanvas);
   const lab = labFromCanvas(tileCanvas);
 
-  const thumbCanvas = makeCanvas(48, 48);
-  const tctx = thumbCanvas.getContext("2d");
-  tctx.imageSmoothingEnabled = true;
-  tctx.imageSmoothingQuality = "medium";
-  tctx.drawImage(tileCanvas, 0, 0, 48, 48);
-  let thumb;
-  try {
-    thumb = await createImageBitmap(thumbCanvas);
-  } catch {
-    thumb = thumbCanvas;
-  }
+  const thumb = await makeThumb(tileCanvas);
 
   return { blob, thumb, dhashLo: dhash.lo, dhashHi: dhash.hi, lab };
 }
