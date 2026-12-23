@@ -21,6 +21,7 @@ Before you export you can:
 - **Look closer:** zoom the preview and tap a tile to see its photo, drop that photo, or use a different one in that spot.
 - **Place your main photo:** choose **Show original**, then drag and zoom it inside the print frame.
 - **Add a border and caption:** a white border, with an optional line of words under the mosaic.
+- **Make a reveal clip:** a 6 to 8 second video that starts on a handful of tiles and pulls back to the whole mosaic, in portrait, square or story shape. It is recorded on your device (MP4 where the browser can, otherwise WebM).
 
 Your work is saved in the browser as you go (one mosaic per browser, on that device only, at most 150 MB of photos, the oldest unused left out first). After a reload, **Carry on** brings it back without loading the album again; **Forget this mosaic** deletes it.
 

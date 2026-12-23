@@ -22,6 +22,7 @@ import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
 import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 import { BUDGET, createProjectStore, serialise } from "./project-store.js";
+import { createRevealDialog } from "./reveal-ui.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
@@ -218,6 +219,7 @@ function refreshButtons() {
   els.cropResetBtn.hidden = !state.showTarget;
   els.cropResetBtn.disabled = isBusy() || (state.crop.cx === 0.5 && state.crop.cy === 0.5 && state.crop.zoom === 1);
   els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
+  els.revealBtn.disabled = els.exportBtn.disabled;
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
     ? "Fix the custom size above first."
@@ -1029,6 +1031,7 @@ function detailCell(bitmap, c, r, cols, rows, n) {
   const mosaic = mctx.getImageData(0, 0, n, n);
   finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, state.blend, state.tint);
   mctx.putImageData(mosaic, 0, 0);
+  under.width = under.height = 0;
   return tile;
 }
 
@@ -1351,6 +1354,33 @@ async function exportFiles() {
   }
 }
 
+// --- Reveal clip -----------------------------------------------------------
+/** The mosaic on screen, as the clip draws it. */
+function revealScene() {
+  if (!state.previewCache) renderPreview();
+  const { cols, rows, assigned } = state.solved;
+  return {
+    page: layout(),
+    caption: state.caption,
+    cols,
+    rows,
+    assigned,
+    tiles: state.tiles,
+    base: finishedFrame(state.previewCache).canvas,
+    finishCell: (bitmap, c, r, px) => detailCell(bitmap, c, r, cols, rows, px),
+  };
+}
+
+function wireReveal() {
+  const reveal = createRevealDialog(els, revealScene);
+  els.revealBtn.hidden = !reveal.supported;
+  els.revealOff.hidden = reveal.supported;
+  els.revealBtn.addEventListener("click", () => {
+    if (isBusy() || !hasCurrentSolution()) return;
+    reveal.open();
+  });
+}
+
 // --- Saved work ------------------------------------------------------------
 const SAVE_DELAY = 900;
 const store = createProjectStore();
@@ -1384,6 +1414,10 @@ function saveSignature() {
 
 /** Save a moment after the last change. */
 function scheduleSave() {
+  // Working on without answering: nothing is saved, so say so.
+  if (saving.offer && state.target && state.tiles.length) {
+    showSaved("Not being saved yet. Choose Carry on or Start fresh at the top of the page.", false);
+  }
   const signature = saveSignature();
   if (signature === saving.signature) return;
   clearTimeout(saving.timer);
@@ -1459,6 +1493,7 @@ async function checkSaved() {
 function closeOffer() {
   saving.offer = null;
   els.resumeBar.hidden = true;
+  els.savedRow.hidden = true;
 }
 
 async function carryOn() {
@@ -1747,6 +1782,7 @@ function wireUi() {
 
   wireViewer();
   wireSaved();
+  wireReveal();
 
   // Last resort: say so rather than leaving a page that quietly stopped.
   const crashed = () => {

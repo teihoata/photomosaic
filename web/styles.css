@@ -178,3 +178,10 @@ footer{border-top:1px solid var(--ink);padding:1.75rem 0 2.75rem;display:flex;ju
 .resume{margin:0 0 1.5rem;padding:1rem 1.15rem;border:1px solid var(--accent);background:#fffdf8}
 .resume p{margin:0}
 .resume .sub{margin-top:.55rem}
+.tile-card.reveal{width:min(28rem,calc(100vw - 2rem))}
+.reveal-head{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+#revealPick{display:block;width:auto;height:auto;max-height:min(24rem,45dvh);margin:.6rem auto 0;cursor:pointer;touch-action:manipulation}
+.tile-card .reveal-start{display:flex;align-items:center;gap:.6rem;margin:.5rem 0 .7rem}
+.tile-card .reveal-start img{width:56px;margin:0;flex:0 0 auto}
+.reveal-view{display:block;max-width:100%;max-height:55dvh;margin:.6rem auto 0;background:#141414}
+.reveal .btns .download{flex:1 1 100%;align-items:center}

@@ -231,8 +231,12 @@
           </div>
         </details>
 
-        <div class="btns"><button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button></div>
+        <div class="btns">
+          <button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button>
+          <button type="button" id="revealBtn" class="big" disabled>Make a reveal clip</button>
+        </div>
         <p id="exportHint" class="hint"></p>
+        <p id="revealOff" class="hint" hidden>This browser can't record video, so reveal clips aren't offered here.</p>
         <div id="exportWrap" class="progress-wrap" hidden>
           <div class="progress-row"><span id="exportStatus"></span><button type="button" id="cancelExportBtn" class="linkbtn">Cancel</button></div>
           <progress id="exportProgress" max="100" value="0" aria-labelledby="exportStatus"></progress>
@@ -275,6 +279,56 @@
         <button type="button" id="swapTileBtn">Use a different photo here</button>
         <button type="button" id="removeTileBtn">Don't use this photo</button>
         <button type="button" id="closeCardBtn" class="ghost">Close</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="revealDialog" class="tile-card reveal" aria-labelledby="reveal-h">
+    <div class="tile-card-body">
+      <div class="reveal-head">
+        <h2 id="reveal-h">Reveal clip</h2>
+        <button type="button" id="revealCloseBtn" class="small ghost">Close</button>
+      </div>
+      <p id="revealError" class="error" role="alert" hidden></p>
+      <div id="revealSetup">
+        <p class="sub">Starts close on a few photos and pulls back to the whole mosaic. Tap the tile to start on.</p>
+        <canvas id="revealPick" tabindex="0" role="application" aria-label="Choose the starting tile. Arrow keys move it."></canvas>
+        <p class="reveal-start sub"><img id="revealTile" alt="" width="56" height="56"> The clip starts on this photo.</p>
+        <div class="ctrl-grid">
+          <div>
+            <label for="revealShape">Shape</label>
+            <select id="revealShape">
+              <option value="portrait" selected>Portrait (4:5)</option>
+              <option value="square">Square</option>
+              <option value="story">Story (9:16)</option>
+            </select>
+          </div>
+          <div>
+            <label for="revealLength">Length</label>
+            <select id="revealLength">
+              <option value="6">6 seconds</option>
+              <option value="7" selected>7 seconds</option>
+              <option value="8">8 seconds</option>
+            </select>
+          </div>
+        </div>
+        <label class="check" for="revealMark"><input type="checkbox" id="revealMark" checked><span>Add a small “mosaic.marcusball.nz” line</span></label>
+        <div class="btns"><button type="button" id="revealMakeBtn" class="primary">Make clip</button></div>
+      </div>
+      <div id="revealWork" hidden>
+        <canvas id="revealStage" class="reveal-view" aria-hidden="true"></canvas>
+        <div class="progress-wrap">
+          <div class="progress-row"><span id="revealStatus" role="status"></span><button type="button" id="revealCancelBtn" class="linkbtn">Cancel</button></div>
+          <progress id="revealProgress" max="100" value="0" aria-labelledby="revealStatus"></progress>
+        </div>
+      </div>
+      <div id="revealDone" hidden>
+        <video id="revealVideo" class="reveal-view" controls playsinline muted preload="auto"></video>
+        <p id="revealMeta" class="sub"></p>
+        <div class="btns">
+          <a id="revealDownload" class="download primary">Download</a>
+          <button type="button" id="revealShare" hidden>Share…</button>
+          <button type="button" id="revealAgainBtn" class="ghost">Make another</button>
+        </div>
       </div>
     </div>
   </dialog>
