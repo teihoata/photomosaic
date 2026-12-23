@@ -16,6 +16,7 @@ import {
 import { PRESETS, DEFAULT_PRESET, gridFor, hasOrientation, resolveSize } from "./print-size.js";
 import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, resolveApiBase } from "./album.js";
 import { renderOutputs } from "./export.js";
+import { exportKey, outputsAreStale } from "./outputs.js";
 import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
 import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
@@ -66,6 +67,7 @@ const state = {
   totalDupes: 0,
   totalSkipped: 0,
   outputUrls: [],
+  outputsKey: null, // exportKey() of the files on offer
   previewRaf: 0,
   targetRaf: 0,
   cropMoved: false,
@@ -293,6 +295,7 @@ function applySize(before = currentSolveKey()) {
     showError(els.sizeError, messageOf(err));
   }
   updateControlLabels();
+  invalidateOutputs();
   if (currentSolveKey() !== before) scheduleSolve();
   if (state.showTarget) redrawTargetSoon();
   refreshButtons();
@@ -504,6 +507,7 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
   state.tileVersion++;
   saving.forgotten = false;
   recomputeGroups();
+  invalidateOutputs();
   return { added: accepted.length, duplicates: duplicates.length, failed, heic, firstError };
 }
 
@@ -596,6 +600,7 @@ function clearLibrary() {
   state.isDemo = false;
   state.album = null;
   forgetCuration();
+  invalidateOutputs();
   els.previewMeta.textContent = "";
   els.importNote.hidden = true;
   updateLibraryStats();
@@ -864,8 +869,7 @@ function setCrop(crop) {
 function commitCrop(delay = 0) {
   if (!state.cropMoved) return;
   state.cropMoved = false;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   scheduleSolve(delay);
 }
 
@@ -1185,8 +1189,7 @@ function swapTile() {
   state.pinsKey = pinKey();
   solved.id = ++state.solveDoneSeq;
   state.previewCache = null;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   renderPreview();
   updateLibraryStats();
   fillCard();
@@ -1205,8 +1208,7 @@ function removeTile() {
   state.solved = null;
   state.previewCache = null;
   state.cursor = -1;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   updateLibraryStats();
   showNote(`Removed ${tile.album ? "that photo" : tile.name}.`);
   if (state.tiles.length) {
@@ -1261,8 +1263,7 @@ function wireViewer() {
 /** The border moved: redraw, and match again if the space for the mosaic changed. */
 function frameChanged(delay = 0) {
   const before = state.solved?.key;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   updateControlLabels();
   if (before !== currentSolveKey()) scheduleSolve(delay);
   renderPreview();
@@ -1273,8 +1274,18 @@ function frameChanged(delay = 0) {
 function clearOutputs() {
   for (const url of state.outputUrls) URL.revokeObjectURL(url);
   state.outputUrls = [];
+  state.outputsKey = null;
   els.outputs.hidden = true;
   els.outputs.replaceChildren();
+}
+
+const exportInputs = () => ({ ...state, solvedId: state.solved?.id ?? 0 });
+
+/** Take away downloads that no longer match the settings. Called after anything that might change them. */
+function invalidateOutputs() {
+  if (state.exporting || !outputsAreStale(state.outputsKey, exportInputs())) return;
+  clearOutputs();
+  els.exportWrap.hidden = true;
 }
 
 function showOutputs(list) {
@@ -1339,6 +1350,7 @@ async function exportFiles() {
       onProgress,
     });
     showOutputs(files);
+    state.outputsKey = exportKey(exportInputs());
     onProgress("Done. Your files are ready below.", 100);
     setPreviewStatus("Your files are ready to download.");
     els.cancelExportBtn.hidden = true;
@@ -1683,6 +1695,7 @@ function wireRange(input, key, onChange) {
   input.addEventListener("input", () => {
     state[key] = Number(input.value);
     updateControlLabels();
+    invalidateOutputs();
     onChange();
   });
 }
@@ -1750,8 +1763,7 @@ function wireUi() {
   });
   els.captionInput.addEventListener("input", () => {
     state.caption = els.captionInput.value;
-    clearOutputs();
-    els.exportWrap.hidden = true;
+    invalidateOutputs();
     renderPreview();
   });
 
@@ -1760,6 +1772,7 @@ function wireUi() {
   wireRange(els.tintRange, "tint", requestPreviewRender);
   els.fairCheck.addEventListener("change", () => {
     state.fair = els.fairCheck.checked;
+    invalidateOutputs();
     scheduleSolve();
   });
   els.showTargetBtn.addEventListener("click", () => {
