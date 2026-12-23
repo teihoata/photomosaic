@@ -12,6 +12,8 @@ export const PRESETS = Object.freeze([
 
 export const DEFAULT_PRESET = "40x50";
 export const DEFAULT_DPI = 300;
+/** iOS Safari's documented canvas limit. */
+export const PHONE_CANVAS_PIXELS = 16_777_216;
 export const LIMITS = Object.freeze({ minDpi: 72, maxDpi: 600, minPx: 300, maxSidePx: 16000, maxPixels: 100e6 });
 
 const CM_PER = { cm: 1, in: 2.54, mm: 0.1 };
@@ -71,7 +73,7 @@ export function resolveSize({ preset, orientation = "auto", custom }, photo = nu
     file = `${trim(w)}x${trim(h)}${unit}`;
   }
 
-  const toPx = (v) => (unit === "px" ? v : Math.round(((v * CM_PER[unit]) / 2.54) * dpi));
+  const toPx = (v) => (unit === "px" ? v : cmToPx(v * CM_PER[unit], dpi));
   const widthPx = toPx(w);
   const heightPx = toPx(h);
   if (Math.min(widthPx, heightPx) < LIMITS.minPx) {
@@ -87,10 +89,42 @@ export function resolveSize({ preset, orientation = "auto", custom }, photo = nu
     heightPx,
     dpi,
     label,
-    detail: dpi ? `${label} at ${dpi} DPI · ${widthPx} × ${heightPx} px` : label,
+    detail: dpi ? printDetail(label, dpi, widthPx, heightPx) : label,
     filename: `mosaic_${file}${dpi ? `_${dpi}dpi` : unit === "px" && found ? `_${widthPx}x${heightPx}` : ""}.jpg`,
     widthCm: dpi ? w * CM_PER[unit] : null,
+    heightCm: dpi ? h * CM_PER[unit] : null,
   };
+}
+
+const cmToPx = (cm, dpi) => Math.round((cm / 2.54) * dpi);
+const printDetail = (label, dpi, widthPx, heightPx) => `${label} at ${dpi} DPI · ${widthPx} × ${heightPx} px`;
+
+/** The same print, the same centimetres, at another DPI. */
+export function atDpi(size, dpi) {
+  const widthPx = cmToPx(size.widthCm, dpi);
+  const heightPx = cmToPx(size.heightCm, dpi);
+  return {
+    ...size,
+    dpi,
+    widthPx,
+    heightPx,
+    detail: printDetail(size.label, dpi, widthPx, heightPx),
+    filename: size.filename.replace(/_\d+dpi\.jpg$/, `_${dpi}dpi.jpg`),
+  };
+}
+
+/**
+ * The print's own DPI if it has at most `maxPixels`, else the largest step of
+ * 10 (never below the minimum) that does. Null for pixel sizes, or if none fits.
+ */
+export function fitDpi(size, maxPixels) {
+  if (!size.dpi) return null;
+  if (size.widthPx * size.heightPx <= maxPixels) return size.dpi;
+  for (let dpi = Math.floor((size.dpi - 1) / 10) * 10; dpi >= LIMITS.minDpi - 9; dpi -= 10) {
+    const next = atDpi(size, Math.max(LIMITS.minDpi, dpi));
+    if (next.widthPx * next.heightPx <= maxPixels) return next.dpi;
+  }
+  return null;
 }
 
 /** `detail` is the number of tiles along the shorter side, whatever the shape. */

@@ -27,7 +27,7 @@ Your work is saved in the browser as you go (one mosaic per browser, on that dev
 
 Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.
 
-The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make.
+The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make: iPhones stop at about 16.7 million pixels, which 40 × 50 cm, 16 × 20 in and A3 at 300 DPI exceed. When that happens the app offers the same print at a lower DPI (230 for 40 × 50 cm) in one tap.
 
 ### Run it locally
 
@@ -162,7 +162,7 @@ npm run synology -- --url https://nas.local:5001 --space both --original
 npm run google -- "https://photos.app.goo.gl/..."
 ```
 
-Downloads images from a shared album into `photos/google/`, naming files by a hash of their URL so re-running only fetches new ones.
+Downloads every photo (videos are left out) from a shared album into `photos/google/`, naming files by a hash of their URL so re-running only fetches new ones.
 
 ## Tuning the build
 

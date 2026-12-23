@@ -13,9 +13,12 @@ import { makeDemoData } from "./demo.js";
 import {
   DEFAULT_GROUP, basename, dedupeTiles, findGroupNames, isHeic, isImageItem, isZipItem, runPool,
 } from "./library.js";
-import { PRESETS, DEFAULT_PRESET, gridFor, hasOrientation, resolveSize } from "./print-size.js";
+import {
+  PRESETS, DEFAULT_PRESET, PHONE_CANVAS_PIXELS, atDpi, fitDpi, gridFor, hasOrientation, resolveSize,
+} from "./print-size.js";
 import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, resolveApiBase } from "./album.js";
-import { renderOutputs } from "./export.js";
+import { CanvasTooLargeError, renderOutputs } from "./export.js";
+import { exportKey, outputsAreStale } from "./outputs.js";
 import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
 import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
@@ -66,6 +69,8 @@ const state = {
   totalDupes: 0,
   totalSkipped: 0,
   outputUrls: [],
+  outputsKey: null, // exportKey() of the files, or the lower-DPI offer, on screen
+  fittedDpi: null,
   previewRaf: 0,
   targetRaf: 0,
   cropMoved: false,
@@ -293,6 +298,7 @@ function applySize(before = currentSolveKey()) {
     showError(els.sizeError, messageOf(err));
   }
   updateControlLabels();
+  invalidateOutputs();
   if (currentSolveKey() !== before) scheduleSolve();
   if (state.showTarget) redrawTargetSoon();
   refreshButtons();
@@ -504,6 +510,7 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
   state.tileVersion++;
   saving.forgotten = false;
   recomputeGroups();
+  invalidateOutputs();
   return { added: accepted.length, duplicates: duplicates.length, failed, heic, firstError };
 }
 
@@ -596,6 +603,7 @@ function clearLibrary() {
   state.isDemo = false;
   state.album = null;
   forgetCuration();
+  invalidateOutputs();
   els.previewMeta.textContent = "";
   els.importNote.hidden = true;
   updateLibraryStats();
@@ -864,8 +872,7 @@ function setCrop(crop) {
 function commitCrop(delay = 0) {
   if (!state.cropMoved) return;
   state.cropMoved = false;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   scheduleSolve(delay);
 }
 
@@ -975,7 +982,7 @@ function drawZoomed(ctx, frame, W, H, page, inner) {
 
   const cellW = (inner.w * W * view.scale) / cols;
   const cellH = (inner.h * H * view.scale) / rows;
-  if (cellW < tilePx * 1.2) return;
+  if (cellW < tilePx * 1.2 || state.exporting) return;
   const n = Math.min(TILE_PREP_PX, Math.ceil(cellW / 16) * 16);
   const { c0, c1, r0, r1 } = visibleCells(view, cols, rows, inner);
   const { assigned } = state.solved;
@@ -1044,6 +1051,7 @@ function loadTileBitmaps(tiles) {
     loadingTiles.add(tile);
     createImageBitmap(tile.blob)
       .then((bitmap) => {
+        if (state.exporting) return closeIfPossible(bitmap);
         tileBitmaps.set(tile, bitmap);
         for (const [old, b] of tileBitmaps) {
           if (tileBitmaps.size <= 800) break;
@@ -1055,6 +1063,15 @@ function loadTileBitmaps(tiles) {
       .catch((err) => console.error(err))
       .finally(() => loadingTiles.delete(tile));
   }
+}
+
+/** Give back the zoomed preview's tile photos and cells. They come back as needed. */
+function dropZoomCaches() {
+  for (const bitmap of tileBitmaps.values()) closeIfPossible(bitmap);
+  tileBitmaps.clear();
+  // No cells yet if the frame was built under Show original and never drawn.
+  for (const cell of state.previewCache?.cells?.values() ?? []) cell.width = cell.height = 0;
+  state.previewCache?.cells?.clear();
 }
 
 function redrawSoon() {
@@ -1185,8 +1202,7 @@ function swapTile() {
   state.pinsKey = pinKey();
   solved.id = ++state.solveDoneSeq;
   state.previewCache = null;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   renderPreview();
   updateLibraryStats();
   fillCard();
@@ -1205,8 +1221,7 @@ function removeTile() {
   state.solved = null;
   state.previewCache = null;
   state.cursor = -1;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   updateLibraryStats();
   showNote(`Removed ${tile.album ? "that photo" : tile.name}.`);
   if (state.tiles.length) {
@@ -1224,8 +1239,7 @@ function forgetCuration() {
   state.pins.clear();
   state.view = FIT;
   state.cursor = -1;
-  for (const bitmap of tileBitmaps.values()) closeIfPossible(bitmap);
-  tileBitmaps.clear();
+  dropZoomCaches();
   showNote("");
 }
 
@@ -1261,8 +1275,7 @@ function wireViewer() {
 /** The border moved: redraw, and match again if the space for the mosaic changed. */
 function frameChanged(delay = 0) {
   const before = state.solved?.key;
-  clearOutputs();
-  els.exportWrap.hidden = true;
+  invalidateOutputs();
   updateControlLabels();
   if (before !== currentSolveKey()) scheduleSolve(delay);
   renderPreview();
@@ -1273,8 +1286,21 @@ function frameChanged(delay = 0) {
 function clearOutputs() {
   for (const url of state.outputUrls) URL.revokeObjectURL(url);
   state.outputUrls = [];
+  state.outputsKey = null;
   els.outputs.hidden = true;
   els.outputs.replaceChildren();
+  if (state.fittedDpi) showError(els.exportError, "");
+  state.fittedDpi = null;
+  els.fitDpiBtn.hidden = true;
+}
+
+const exportInputs = () => ({ ...state, solvedId: state.solved?.id ?? 0 });
+
+/** Take away downloads that no longer match the settings. Called after anything that might change them. */
+function invalidateOutputs() {
+  if (state.exporting || !outputsAreStale(state.outputsKey, exportInputs())) return;
+  clearOutputs();
+  els.exportWrap.hidden = true;
 }
 
 function showOutputs(list) {
@@ -1309,13 +1335,16 @@ function showOutputs(list) {
   els.outputs.hidden = false;
 }
 
-async function exportFiles() {
+/** `dpi` is set when the person takes the offer of a smaller print file. */
+async function exportFiles(dpi = null) {
   if (isBusy() || !state.sizeOk || !hasCurrentSolution()) return;
   if (!state.previewCache) renderPreview();
   const controller = new AbortController();
   state.exporting = controller;
   clearOutputs();
   showError(els.exportError, "");
+  const size = dpi ? atDpi(state.size, dpi) : state.size;
+  const maxCanvasPixels = window.MOSAIC_CONFIG?.maxCanvasPixels; // set only to test a phone's limit
   els.exportWrap.hidden = false;
   els.cancelExportBtn.hidden = false;
   refreshButtons();
@@ -1324,12 +1353,14 @@ async function exportFiles() {
     els.exportProgress.value = pct;
   };
   try {
+    dropZoomCaches();
     const files = await renderOutputs({
       target: state.target,
       crop: state.crop,
       tiles: state.tiles,
       solved: state.solved,
-      size: state.size,
+      size,
+      maxCanvasPixels,
       border: border(),
       caption: state.caption,
       blend: state.blend,
@@ -1339,6 +1370,7 @@ async function exportFiles() {
       onProgress,
     });
     showOutputs(files);
+    state.outputsKey = exportKey(exportInputs());
     onProgress("Done. Your files are ready below.", 100);
     setPreviewStatus("Your files are ready to download.");
     els.cancelExportBtn.hidden = true;
@@ -1346,12 +1378,26 @@ async function exportFiles() {
     els.exportWrap.hidden = true;
     if (!controller.signal.aborted) {
       console.error(err);
-      showError(els.exportError, `${messageOf(err)} Try a smaller size or a lower DPI, close other tabs, or use a computer.`);
+      const fits = err instanceof CanvasTooLargeError ? fitDpi(size, maxCanvasPixels || PHONE_CANVAS_PIXELS) : null;
+      if (fits && fits < size.dpi) {
+        offerDpi(fits);
+      } else {
+        showError(els.exportError, `${messageOf(err)} Try a smaller size or a lower DPI, close other tabs, or use a computer.`);
+      }
     }
   } finally {
     state.exporting = null;
     refreshButtons();
+    if (state.view.scale > 1) redrawSoon();
   }
+}
+
+function offerDpi(dpi) {
+  state.fittedDpi = dpi;
+  state.outputsKey = exportKey(exportInputs());
+  showError(els.exportError, `This browser couldn't make an image that large. It can try the same ${state.size.label} print with less fine detail.`);
+  els.fitDpiBtn.textContent = `Make it at ${dpi} DPI instead`;
+  els.fitDpiBtn.hidden = false;
 }
 
 // --- Reveal clip -----------------------------------------------------------
@@ -1683,6 +1729,7 @@ function wireRange(input, key, onChange) {
   input.addEventListener("input", () => {
     state[key] = Number(input.value);
     updateControlLabels();
+    invalidateOutputs();
     onChange();
   });
 }
@@ -1750,8 +1797,7 @@ function wireUi() {
   });
   els.captionInput.addEventListener("input", () => {
     state.caption = els.captionInput.value;
-    clearOutputs();
-    els.exportWrap.hidden = true;
+    invalidateOutputs();
     renderPreview();
   });
 
@@ -1760,6 +1806,7 @@ function wireUi() {
   wireRange(els.tintRange, "tint", requestPreviewRender);
   els.fairCheck.addEventListener("change", () => {
     state.fair = els.fairCheck.checked;
+    invalidateOutputs();
     scheduleSolve();
   });
   els.showTargetBtn.addEventListener("click", () => {
@@ -1773,7 +1820,8 @@ function wireUi() {
     }
     renderPreview();
   });
-  els.exportBtn.addEventListener("click", exportFiles);
+  els.exportBtn.addEventListener("click", () => exportFiles());
+  els.fitDpiBtn.addEventListener("click", () => exportFiles(state.fittedDpi));
   els.cancelExportBtn.addEventListener("click", () => {
     if (!state.exporting) return;
     state.exporting.abort();
