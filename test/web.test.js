@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cellEdges, detectOrientation, gridFor, resolveSize } from "../web/js/print-size.js";
+import { PHONE_CANVAS_PIXELS, atDpi, cellEdges, detectOrientation, fitDpi, gridFor, resolveSize } from "../web/js/print-size.js";
 import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
 import { readZipEntries } from "../web/js/zip.js";
 import { nextBestTile, solveMatch } from "../web/js/match.js";
@@ -371,4 +371,26 @@ test("downloads go stale when the export would change, and only then", () => {
   assert.equal(stale({ view: { scale: 4, x: 0.2, y: 0.2 }, showTarget: true, cardCell: 7, cursor: 7 }), false);
   assert.equal(stale({ crop: { ...CENTRED }, caption: "hidden", borderMm: 20 }), false);
   assert.equal(outputsAreStale(null, base), false, "nothing on offer");
+});
+
+test("a print too big for a phone's canvas gets the largest DPI that fits", () => {
+  const max = PHONE_CANVAS_PIXELS;
+  for (const [preset, dpi] of [["40x50", 230], ["a3", 290], ["16x20in", 220]]) {
+    const size = resolveSize({ preset });
+    assert.ok(size.widthPx * size.heightPx > max, preset);
+    assert.equal(fitDpi(size, max), dpi, preset);
+    const smaller = atDpi(size, dpi);
+    const bigger = atDpi(size, dpi + 10);
+    assert.ok(smaller.widthPx * smaller.heightPx <= max && bigger.widthPx * bigger.heightPx > max, preset);
+  }
+  const smaller = atDpi(resolveSize({ preset: "40x50", orientation: "landscape" }), 230);
+  assert.deepEqual([smaller.widthPx, smaller.heightPx], [4528, 3622]);
+  assert.equal(smaller.detail, "50 × 40 cm at 230 DPI · 4528 × 3622 px");
+  assert.equal(smaller.filename, "mosaic_40x50cm_landscape_230dpi.jpg");
+  assert.equal(fitDpi(resolveSize({ preset: "a4" }), max), 300, "already fits");
+  assert.equal(fitDpi(resolveSize({ preset: "phone" }), 1000), null, "pixel sizes have no DPI to lower");
+  const a3 = resolveSize({ preset: "a3" });
+  const at72 = atDpi(a3, 72);
+  assert.equal(fitDpi(a3, at72.widthPx * at72.heightPx), 72, "72 is the floor");
+  assert.equal(fitDpi(a3, at72.widthPx * at72.heightPx - 1), null, "never below 72");
 });

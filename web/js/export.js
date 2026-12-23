@@ -10,9 +10,17 @@ const DECODED_MAX = 320;
 const BLEND_LEVELS = [0.35, 0.44, 0.52, 0.6];
 const BACKDROP = "#141414";
 
+/** The one failure a lower DPI can fix. */
+export class CanvasTooLargeError extends Error {
+  constructor() {
+    super("This browser couldn't make an image that large.");
+    this.name = "CanvasTooLargeError";
+  }
+}
+
 function smoothContext(canvas, options) {
   const ctx = canvas.getContext("2d", options);
-  if (!ctx) throw new Error("This browser couldn't make an image that large.");
+  if (!ctx) throw new CanvasTooLargeError();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   return ctx;
@@ -24,16 +32,19 @@ function release(canvas) {
 }
 
 /** Browsers over their canvas limit draw nothing and raise no error, so check. */
-function makeFullCanvas(width, height) {
+function makeFullCanvas(width, height, maxPixels = Infinity) {
+  if (width * height > maxPixels) throw new CanvasTooLargeError();
   const canvas = makeCanvas(width, height);
-  const ctx = smoothContext(canvas);
-  ctx.fillStyle = BACKDROP;
-  ctx.fillRect(0, 0, width, height);
-  if (ctx.getImageData(width - 1, height - 1, 1, 1).data[3] !== 255) {
+  try {
+    const ctx = smoothContext(canvas);
+    ctx.fillStyle = BACKDROP;
+    ctx.fillRect(0, 0, width, height);
+    if (ctx.getImageData(width - 1, height - 1, 1, 1).data[3] !== 255) throw new CanvasTooLargeError();
+    return { canvas, ctx };
+  } catch {
     release(canvas);
-    throw new Error("This browser couldn't make an image that large.");
+    throw new CanvasTooLargeError();
   }
-  return { canvas, ctx };
 }
 
 /** Decodes tiles at full tile size, keeping recently used ones. */
@@ -95,7 +106,7 @@ async function blendStrip(frame, tint, step) {
  *
  * @returns {Promise<{kind:string,blob:Blob,filename:string,label:string}[]>}
  */
-export async function renderOutputs({ target, crop, tiles, solved, size, border, caption, blend, tint, frame, signal, onProgress }) {
+export async function renderOutputs({ target, crop, tiles, solved, size, border, caption, blend, tint, frame, maxCanvasPixels, signal, onProgress }) {
   const step = async (text, pct) => {
     onProgress(text, pct);
     await yieldToBrowser();
@@ -113,7 +124,7 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
 
   try {
     await step("Getting the canvas ready…", 1);
-    full = makeFullCanvas(pageW, pageH);
+    full = makeFullCanvas(pageW, pageH, maxCanvasPixels);
     if (page.style !== "none") {
       full.ctx.fillStyle = "#ffffff";
       full.ctx.fillRect(0, 0, pageW, pageH);
