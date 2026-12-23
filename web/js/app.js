@@ -3,10 +3,14 @@
  * this tab, and files from this device never leave it. Only the optional Google
  * Photos album import uses the network (see album.js).
  */
-import { rgb3x3ToLabVector } from "./color.js";
+import { SIG_LENGTH, SIG_SIDE, cellSignatures } from "./signature.js";
+import { PROBE, detectFaces, facesInCrop, scoreDetail } from "./detail-map.js";
+import {
+  FOCUS_MODES, allowedSizes, hitTile, mixedTiling, sizeCounts, stepTile, tileRect, tilesIn, usualCell,
+} from "./tiling.js";
 import {
   makeCanvas, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
-  prepareTileImage, makeThumb, gradeTargetImageData, finishCellData, finishFullFrame,
+  prepareTileImage, makeThumb, tileSignature, gradeTargetImageData, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { readZipEntries } from "./zip.js";
 import { makeDemoData } from "./demo.js";
@@ -19,7 +23,7 @@ import {
 import { AlbumError, MAX_ALBUM_PHOTOS, createAlbumClient, extractAlbumLink, resolveApiBase } from "./album.js";
 import { CanvasTooLargeError, renderOutputs } from "./export.js";
 import { exportKey, outputsAreStale } from "./outputs.js";
-import { FIT, cellRect, clampView, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
+import { FIT, clampView, maxScale, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
 import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
@@ -48,6 +52,7 @@ const state = {
   size: resolveSize({ preset: DEFAULT_PRESET }),
   sizeOk: true,
   detail: 40,
+  focus: "balanced", // which tile sizes go where, see tiling.js
   blend: 0.44,
   tint: 0.45,
   crop: CENTRED,
@@ -136,7 +141,7 @@ function grid() {
 
 function currentSolveKey() {
   const { widthPx, heightPx } = mosaicSize();
-  return [state.detail, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
+  return [state.detail, state.focus, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
 }
 
 function cropKey() {
@@ -265,9 +270,19 @@ function updateControlLabels() {
   const cm = widthCm && (widthCm * widthPx) / state.size.widthPx;
   const each = cm ? `${(cm / cols).toFixed(1)} cm each` : `${Math.round(widthPx / cols)} px each`;
   els.detailOut.textContent = String(state.detail);
+  const mixed = state.focus !== "even" && sizesAllowed().small;
   els.tilesHint.textContent =
-    `${cols} × ${rows} = ${num(total)} tiles, ${each}.` +
+    (mixed ? `Most tiles ${each}, some smaller or larger.` : `${cols} × ${rows} = ${num(total)} tiles, ${each}.`) +
     (widthPx / cols > TILE_PREP_PX * 1.3 ? " Tiles this big will look a little soft." : "");
+  for (const mode of FOCUS_MODES) els[`focus-${mode}`].checked = state.focus === mode;
+  els.focusHint.textContent =
+    state.focus === "even"
+      ? "Every tile is the same size."
+      : !mixed
+        ? "These tiles are already small, so they all stay the same size. Choose fewer tiles, or a larger print, to mix sizes."
+        : state.focus === "faces"
+          ? "Many small tiles across faces, and large ones in plain areas."
+          : "Smaller tiles on eyes, mouths and strong shapes, and larger ones in plain areas.";
   els.blendOut.textContent = `${Math.round(state.blend * 100)}%`;
   els.tintOut.textContent = `${Math.round(state.tint * 100)}%`;
   els.sizeHint.textContent = state.size.detail;
@@ -333,8 +348,10 @@ async function setTargetFile(file, { demo = false } = {}) {
   if (!file || (isBusy() && !demo)) return;
   showError(els.targetError, "");
   let decoded;
+  let faces = [];
   try {
     decoded = await decodeImage(file);
+    faces = await detectFaces(decoded.drawable, decoded.width, decoded.height);
   } catch {
     showError(
       els.targetError,
@@ -352,6 +369,7 @@ async function setTargetFile(file, { demo = false } = {}) {
     bitmap: decoded.drawable,
     width: decoded.width,
     height: decoded.height,
+    faces,
     close: decoded.close,
   });
   applySize();
@@ -642,38 +660,43 @@ async function runDemo() {
 }
 
 // --- Matching --------------------------------------------------------------
-function buildCellLabs(cols, rows) {
-  const bw = cols * 3;
-  const bh = rows * 3;
-  const canvas = makeCanvas(bw, bh);
+/** The main photo as it is cropped, drawn small, as plain pixels. */
+function targetPixels(width, height) {
+  const canvas = makeCanvas(width, height);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  drawTarget(ctx, 0, 0, bw, bh);
-  const img = ctx.getImageData(0, 0, bw, bh);
-  gradeTargetImageData(img.data);
-  const data = img.data;
-  const cellLabs = new Float32Array(cols * rows * 27);
-  const raw = new Array(27);
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      let ptr = 0;
-      for (let sy = 0; sy < 3; sy++) {
-        for (let sx = 0; sx < 3; sx++) {
-          const px = ((r * 3 + sy) * bw + (c * 3 + sx)) * 4;
-          raw[ptr++] = data[px];
-          raw[ptr++] = data[px + 1];
-          raw[ptr++] = data[px + 2];
-        }
-      }
-      const vec = rgb3x3ToLabVector(raw);
-      const base = (r * cols + c) * 27;
-      for (let i = 0; i < 27; i++) cellLabs[base + i] = vec[i];
-    }
-  }
+  drawTarget(ctx, 0, 0, width, height);
+  const { data } = ctx.getImageData(0, 0, width, height);
   canvas.width = 0;
   canvas.height = 0;
-  return cellLabs;
+  return data;
+}
+
+function buildCellLabs(tiling) {
+  const data = targetPixels(tiling.ucols * SIG_SIDE, tiling.urows * SIG_SIDE);
+  gradeTargetImageData(data);
+  return cellSignatures(tiling, data);
+}
+
+/** Which tile sizes this print can use. */
+function sizesAllowed() {
+  const { widthPx } = mosaicSize();
+  const tilePx = widthPx / grid().cols;
+  const { widthCm } = state.size;
+  return allowedSizes(tilePx, widthCm && (widthCm * tilePx) / state.size.widthPx, TILE_PREP_PX);
+}
+
+/** Cut the picture into tiles, and say how much each one matters. */
+function planTiles() {
+  const { cols, rows } = grid();
+  const { width, height, faces } = state.target;
+  const crop = cropRect(width, height, printAspect(), state.crop);
+  const pixels = targetPixels(cols * PROBE, rows * PROBE);
+  const { scores } = scoreDetail(pixels, cols, rows, facesInCrop(faces, crop, width, height));
+  const tiling = mixedTiling(cols, rows, scores, state.focus, sizesAllowed());
+  const weights = Float32Array.from({ length: tiling.count }, (_, i) => scores[usualCell(tiling, i)]);
+  return { tiling, weights };
 }
 
 function terminateWorker() {
@@ -718,18 +741,21 @@ function solveFailed(message) {
 
 function runSolve() {
   const reqId = ++state.solveReq;
-  const { cols, rows, total: totalCells } = grid();
+  const { cols, rows } = grid();
   const solveKey = currentSolveKey();
   const tileCount = state.tiles.length;
   let worker;
   let keptCellLabs;
+  let tiling;
   try {
-    const cellLabs = buildCellLabs(cols, rows);
-    const labs = new Float32Array(tileCount * 27);
+    const plan = planTiles();
+    tiling = plan.tiling;
+    const cellLabs = buildCellLabs(tiling);
+    const labs = new Float32Array(tileCount * SIG_LENGTH);
     const groupMap = new Map(state.groupNames.map((g, i) => [g, i]));
     const groupIdx = new Int32Array(tileCount);
     state.tiles.forEach((tile, t) => {
-      labs.set(tile.lab, t * 27);
+      labs.set(tile.lab, t * SIG_LENGTH);
       groupIdx[t] = groupMap.get(tile.group);
     });
     const groupCounts = Int32Array.from(state.groupCounts);
@@ -739,7 +765,8 @@ function runSolve() {
     state.worker = worker;
     worker.postMessage(
       {
-        tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells, cols, rows, pinned,
+        tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells: tiling.count, cols, rows, tiling, pinned,
+        weights: plan.weights,
         options: { ...SOLVER_DEFAULTS, fair: state.fair },
       },
       [labs.buffer, groupIdx.buffer, groupCounts.buffer, cellLabs.buffer]
@@ -753,7 +780,7 @@ function runSolve() {
     if (reqId !== state.solveReq) return;
     if (msg.type === "progress") {
       const pct = Math.round((msg.step / msg.total) * 100);
-      if (!state.showTarget) showPlaceholder(`Matching ${num(totalCells)} tiles… ${pct}%`, { pct, action: "Cancel" });
+      if (!state.showTarget) showPlaceholder(`Matching ${num(tiling.count)} tiles… ${pct}%`, { pct, action: "Cancel" });
     } else if (msg.type === "result") {
       terminateWorker();
       state.solveActive = false;
@@ -762,13 +789,13 @@ function runSolve() {
         key: solveKey,
         cols,
         rows,
-        totalCells,
+        tiling,
         assigned: msg.assigned,
         usage: msg.usageCount,
         cellLabs: keptCellLabs,
       };
       state.previewCache = null;
-      state.view = clampView(state.view, maxScale(cols));
+      state.view = clampView(state.view, maxScale(tiling.ucols));
       state.cursor = -1;
       renderPreview();
       updateLibraryStats();
@@ -790,14 +817,16 @@ function requestPreviewRender() {
   });
 }
 
-function buildPreviewFrame({ id, cols, rows, assigned }) {
-  const tilePx = Math.max(6, Math.round(PREVIEW_TARGET_WIDTH / cols));
-  const W = cols * tilePx;
-  const H = rows * tilePx;
+function buildPreviewFrame({ id, tiling, assigned }) {
+  const { ucols, urows, per, count, xs, ys, sizes } = tiling;
+  const unitPx = Math.max(Math.ceil(6 / per), Math.round(PREVIEW_TARGET_WIDTH / ucols));
+  const W = ucols * unitPx;
+  const H = urows * unitPx;
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  for (let i = 0; i < assigned.length; i++) {
-    ctx.drawImage(state.tiles[assigned[i]].thumb, (i % cols) * tilePx, Math.floor(i / cols) * tilePx, tilePx, tilePx);
+  for (let i = 0; i < count; i++) {
+    const side = sizes[i] * unitPx;
+    ctx.drawImage(state.tiles[assigned[i]].thumb, xs[i] * unitPx, ys[i] * unitPx, side, side);
   }
   const baseClean = ctx.getImageData(0, 0, W, H);
   ctx.imageSmoothingQuality = "high";
@@ -806,7 +835,7 @@ function buildPreviewFrame({ id, cols, rows, assigned }) {
   gradeTargetImageData(gradedTargetData.data);
   canvas.width = 0;
   canvas.height = 0;
-  return { solvedId: id, W, H, cols, rows, tilePx, baseClean, gradedTargetData };
+  return { solvedId: id, W, H, tiling, unitPx, baseClean, gradedTargetData };
 }
 
 /** The main photo alone, placed as it will print. Works before and during matching. */
@@ -904,11 +933,14 @@ function renderPreview() {
   if (!hasCurrentSolution()) return refreshButtons();
   const { solved } = state;
   if (!state.previewCache || state.previewCache.solvedId !== solved.id) state.previewCache = buildPreviewFrame(solved);
-  els.previewMeta.textContent = `${solved.cols} × ${solved.rows} tiles`;
+  const { cols, rows, tiling } = solved;
+  const kinds = sizeCounts(tiling).length;
+  const grid = kinds > 1 ? `${num(tiling.count)} tiles in ${kinds} sizes` : `${cols} × ${rows} tiles`;
+  els.previewMeta.textContent = grid;
   if (!state.showTarget) {
     drawPreview();
     els.previewPlaceholder.hidden = true;
-    els.previewCanvas.setAttribute("aria-label", `Mosaic preview, ${solved.cols} by ${solved.rows} tiles. Arrow keys pick a tile, Enter opens it, plus and minus zoom.`);
+    els.previewCanvas.setAttribute("aria-label", `Mosaic preview, ${grid}. Arrow keys pick a tile, Enter opens it, plus and minus zoom.`);
     els.previewCaption.innerHTML = `<i>Your mosaic</i>, ${escapeHtml(state.size.label)}.`;
   }
   let used = 0;
@@ -926,7 +958,7 @@ function finishedFrame(frame) {
   const look = `${state.blend}|${state.tint}`;
   if (frame.look !== look) {
     const out = new Uint8ClampedArray(frame.baseClean.data);
-    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.cols, frame.rows, frame.tilePx, state.blend, state.tint);
+    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.tiling, frame.unitPx, state.blend, state.tint);
     frame.pixels = new ImageData(out, frame.W, frame.H);
     frame.canvas ??= makeCanvas(frame.W, frame.H);
     frame.canvas.getContext("2d").putImageData(frame.pixels, 0, 0);
@@ -956,7 +988,7 @@ function drawPreview() {
   if (!zoomed && page.style === "none" && exact) ctx.putImageData(frame.pixels, 0, 0);
   else drawZoomed(ctx, frame, W, H, page, inner);
   if (state.cursor >= 0) {
-    const r = cellRect(state.cursor, frame.cols, frame.rows, inner);
+    const r = tileRect(frame.tiling, state.cursor, inner);
     const { x, y, scale } = state.view;
     const box = [(r.x - x) * scale * W, (r.y - y) * scale * H, r.w * scale * W, r.h * scale * H];
     ctx.lineWidth = 4;
@@ -971,7 +1003,7 @@ function drawPreview() {
 /** Visible part of the mosaic, redrawn from the full-size tile photos once tiles are big enough to need it. */
 function drawZoomed(ctx, frame, W, H, page, inner) {
   const { view } = state;
-  const { cols, rows, tilePx } = frame;
+  const { tiling, unitPx } = frame;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   // Page fractions to canvas pixels.
@@ -980,45 +1012,41 @@ function drawZoomed(ctx, frame, W, H, page, inner) {
   drawBorder(ctx, page, W, H, view);
   ctx.drawImage(frame.canvas, px(inner.x), py(inner.y), inner.w * view.scale * W, inner.h * view.scale * H);
 
-  const cellW = (inner.w * W * view.scale) / cols;
-  const cellH = (inner.h * H * view.scale) / rows;
-  if (cellW < tilePx * 1.2 || state.exporting) return;
-  const n = Math.min(TILE_PREP_PX, Math.ceil(cellW / 16) * 16);
-  const { c0, c1, r0, r1 } = visibleCells(view, cols, rows, inner);
+  const unitW = (inner.w * W * view.scale) / tiling.ucols;
+  const unitH = (inner.h * H * view.scale) / tiling.urows;
+  if (unitW < unitPx * 1.2 || state.exporting) return;
+  const sharpness = (i) => Math.min(TILE_PREP_PX, Math.ceil((unitW * tiling.sizes[i]) / 16) * 16);
+  const { c0, c1, r0, r1 } = visibleCells(view, tiling.ucols, tiling.urows, inner);
+  const visible = tilesIn(tiling, c0, c1, r0, r1);
   const { assigned } = state.solved;
   const started = performance.now();
   const missing = new Set();
   let unfinished = false;
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const i = r * cols + c;
-      const key = `${i}|${n}`;
-      let cell = frame.cells.get(key);
-      if (!cell) {
-        const bitmap = tileBitmaps.get(state.tiles[assigned[i]]);
-        if (!bitmap) {
-          missing.add(state.tiles[assigned[i]]);
-          continue;
-        }
-        // Spread the work over frames so a drag stays smooth.
-        if (performance.now() - started > 24) {
-          unfinished = true;
-          continue;
-        }
-        cell = detailCell(bitmap, c, r, cols, rows, n);
-        frame.cells.set(key, cell);
+  for (const i of visible) {
+    const n = sharpness(i);
+    const key = `${i}|${n}`;
+    let cell = frame.cells.get(key);
+    if (!cell) {
+      const bitmap = tileBitmaps.get(state.tiles[assigned[i]]);
+      if (!bitmap) {
+        missing.add(state.tiles[assigned[i]]);
+        continue;
       }
-      ctx.drawImage(cell, px(inner.x + (c / cols) * inner.w), py(inner.y + (r / rows) * inner.h), cellW + 0.5, cellH + 0.5);
+      // Spread the work over frames so a drag stays smooth.
+      if (performance.now() - started > 24) {
+        unfinished = true;
+        continue;
+      }
+      cell = detailCell(bitmap, tiling, i, n);
+      frame.cells.set(key, cell);
     }
+    const { x, y } = tileRect(tiling, i, inner);
+    ctx.drawImage(cell, px(x), py(y), unitW * tiling.sizes[i] + 0.5, unitH * tiling.sizes[i] + 0.5);
   }
   // Only off-screen cells are dropped, or a dense view would redraw forever.
   if (frame.cells.size > 1500) {
-    for (const key of frame.cells.keys()) {
-      const [i, size] = key.split("|").map(Number);
-      const c = i % cols;
-      const r = Math.floor(i / cols);
-      if (size !== n || c < c0 || c > c1 || r < r0 || r > r1) frame.cells.delete(key);
-    }
+    const inView = new Set(visible.map((i) => `${i}|${sharpness(i)}`));
+    for (const key of frame.cells.keys()) if (!inView.has(key)) frame.cells.delete(key);
   }
   // A few at a time, so a big library doesn't decode thousands at once.
   if (missing.size) loadTileBitmaps([...missing].slice(0, 200));
@@ -1026,7 +1054,8 @@ function drawZoomed(ctx, frame, W, H, page, inner) {
 }
 
 /** One tile finished the way the export finishes it. */
-function detailCell(bitmap, c, r, cols, rows, n) {
+function detailCell(bitmap, { ucols, urows, xs, ys, sizes }, i, n) {
+  const unit = n / sizes[i];
   const tile = makeCanvas(n, n);
   const mctx = tile.getContext("2d", { willReadFrequently: true });
   mctx.imageSmoothingQuality = "high";
@@ -1034,7 +1063,7 @@ function detailCell(bitmap, c, r, cols, rows, n) {
   const under = makeCanvas(n, n);
   const tctx = under.getContext("2d", { willReadFrequently: true });
   tctx.imageSmoothingQuality = "high";
-  drawTarget(tctx, -c * n, -r * n, cols * n, rows * n);
+  drawTarget(tctx, -xs[i] * unit, -ys[i] * unit, ucols * unit, urows * unit);
   const mosaic = mctx.getImageData(0, 0, n, n);
   finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, state.blend, state.tint);
   mctx.putImageData(mosaic, 0, 0);
@@ -1097,30 +1126,31 @@ function setView(view) {
 
 function zoomView(factor, u = 0.5, v = 0.5) {
   if (!canExplore()) return false;
-  return setView(zoomAt(state.view, factor, u, v, maxScale(state.solved.cols)));
+  return setView(zoomAt(state.view, factor, u, v, maxScale(state.solved.tiling.ucols)));
 }
 
 function panView(du, dv) {
   if (!canExplore() || state.view.scale <= 1) return false;
-  return setView(panBy(state.view, du, dv, maxScale(state.solved.cols)));
+  return setView(panBy(state.view, du, dv, maxScale(state.solved.tiling.ucols)));
 }
 
 function onPreviewKey(e) {
   if (canCrop()) return onCropKey(e);
   if (!canExplore()) return;
-  const { cols, rows } = state.solved;
+  const { tiling } = state.solved;
+  const middle = () => hitTile(tiling, state.view, 0.5, 0.5, innerFractions());
   const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (move) {
-    const at = state.cursor < 0
-      ? hitCell(state.view, 0.5, 0.5, cols, rows, innerFractions())
-      : Math.min(rows - 1, Math.max(0, Math.floor(state.cursor / cols) + move[1])) * cols +
-        Math.min(cols - 1, Math.max(0, (state.cursor % cols) + move[0]));
+    const at = state.cursor < 0 ? middle() : stepTile(tiling, state.cursor, ...move);
+    if (at < 0) return;
     state.cursor = at;
-    setView(reveal(state.view, cellRect(at, cols, rows, innerFractions()), maxScale(cols)));
+    setView(reveal(state.view, tileRect(tiling, at, innerFractions()), maxScale(tiling.ucols)));
     redrawSoon();
-    setPreviewStatus(`Row ${Math.floor(at / cols) + 1}, column ${(at % cols) + 1}: ${tileTitle(state.tiles[state.solved.assigned[at]])}`);
+    const { cols } = tiling;
+    const place = usualCell(tiling, at);
+    setPreviewStatus(`Row ${Math.floor(place / cols) + 1}, column ${(place % cols) + 1}: ${tileTitle(state.tiles[state.solved.assigned[at]])}`);
   } else if (e.key === "Enter" || e.key === " ") {
-    openCard(state.cursor < 0 ? hitCell(state.view, 0.5, 0.5, cols, rows, innerFractions()) : state.cursor);
+    openCard(state.cursor < 0 ? middle() : state.cursor);
   } else if (e.key === "+" || e.key === "=") zoomView(1.5);
   else if (e.key === "-") zoomView(1 / 1.5);
   else if (e.key === "0") setView(FIT);
@@ -1154,13 +1184,13 @@ function fillCard() {
 
 function pinKey() {
   const { cols, rows } = grid();
-  return [cols, rows, mosaicSize().widthPx, mosaicSize().heightPx, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
+  return [cols, rows, state.focus, mosaicSize().widthPx, mosaicSize().heightPx, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
 }
 
 /** Overrides as [cell, tile index], dropped (and said so) if the picture under them changed. */
 function currentPins() {
   if (state.pins.size && state.pinsKey !== pinKey()) {
-    showNote(`${plural(state.pins.size, "tile")} you had changed went back to automatic, because the grid, print size or crop changed.`);
+    showNote(`${plural(state.pins.size, "tile")} you had changed went back to automatic, because the tiles, print size or crop changed.`);
     state.pins.clear();
   }
   const index = new Map(state.tiles.map((t, i) => [t, i]));
@@ -1179,12 +1209,12 @@ function swapTile() {
   if (state.pins.size && state.pinsKey !== pinKey()) state.pins.clear();
   const tried = state.pins.get(cell)?.tried ?? new Set();
   tried.add(state.tiles[current]);
-  const labs = new Float32Array(state.tiles.length * 27);
-  state.tiles.forEach((tile, t) => labs.set(tile.lab, t * 27));
+  const labs = new Float32Array(state.tiles.length * SIG_LENGTH);
+  state.tiles.forEach((tile, t) => labs.set(tile.lab, t * SIG_LENGTH));
   const search = () =>
     nextBestTile({
-      tilesCount: state.tiles.length, labs, cellLabs: solved.cellLabs, cols: solved.cols, assigned: solved.assigned,
-      usageCount: solved.usage, options: SOLVER_DEFAULTS,
+      tilesCount: state.tiles.length, labs, cellLabs: solved.cellLabs, cols: solved.cols, tiling: solved.tiling, assigned: solved.assigned,
+      options: SOLVER_DEFAULTS,
       excluded: state.tiles.flatMap((tile, t) => (tried.has(tile) ? [t] : [])),
     }, cell);
   let next = search();
@@ -1247,7 +1277,7 @@ function wireViewer() {
   attachGestures(els.previewCanvas, {
     pan: (du, dv) => (state.showTarget ? dragPhoto(du, dv) : panView(du, dv)),
     zoom: (factor, u, v) => (state.showTarget ? zoomPhoto(factor, u, v) : zoomView(factor, u, v)),
-    tap: (u, v) => canExplore() && openCard(hitCell(state.view, u, v, state.solved.cols, state.solved.rows, innerFractions())),
+    tap: (u, v) => canExplore() && openCard(hitTile(state.solved.tiling, state.view, u, v, innerFractions())),
     // A wheel has no release, so wait for it to settle.
     end: () => commitCrop(350),
   });
@@ -1404,16 +1434,17 @@ function offerDpi(dpi) {
 /** The mosaic on screen, as the clip draws it. */
 function revealScene() {
   if (!state.previewCache) renderPreview();
-  const { cols, rows, assigned } = state.solved;
+  const { cols, rows, tiling, assigned } = state.solved;
   return {
     page: layout(),
     caption: state.caption,
     cols,
     rows,
+    tiling,
     assigned,
     tiles: state.tiles,
     base: finishedFrame(state.previewCache).canvas,
-    finishCell: (bitmap, c, r, px) => detailCell(bitmap, c, r, cols, rows, px),
+    finishCell: (bitmap, i, px) => detailCell(bitmap, tiling, i, px),
   };
 }
 
@@ -1445,9 +1476,9 @@ const ddmmyyyy = (ms) => {
 };
 
 function settings() {
-  const { preset, orientation, detail, blend, tint, borderStyle, borderMm, caption, fair, crop } = state;
+  const { preset, orientation, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop } = state;
   const custom = { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value };
-  return { preset, orientation, custom, detail, blend, tint, borderStyle, borderMm, caption, fair, crop };
+  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop };
 }
 
 /** What would be saved, in short, or "" while there is nothing settled to save. */
@@ -1557,7 +1588,9 @@ async function carryOn() {
     const open = async (tile) => {
       const bitmap = await createImageBitmap(tile.blob);
       try {
-        return { ...tile, thumb: await makeThumb(bitmap) };
+        // Saves from before mixed tile sizes hold a coarser signature.
+        const lab = tile.lab.length === SIG_LENGTH ? tile.lab : tileSignature(bitmap);
+        return { ...tile, lab, thumb: await makeThumb(bitmap) };
       } finally {
         bitmap.close();
       }
@@ -1571,6 +1604,7 @@ async function carryOn() {
       for (const tile of loaded) if (tile) closeIfPossible(tile.thumb);
       signal.throwIfAborted();
     }
+    saved.target.faces ??= await detectFaces(photo.drawable, photo.width, photo.height);
     applySaved(saved, photo, loaded);
     closeOffer();
     showSaved("Saved on this device only.", true);
@@ -1585,6 +1619,8 @@ function applySaved(saved, photo, loaded) {
   els.exportWrap.hidden = true;
   Object.assign(state, {
     preset: s.preset, orientation: s.orientation, detail: s.detail, blend: s.blend, tint: s.tint,
+    // A mosaic saved before there was a choice was even, so it comes back just as it was.
+    focus: FOCUS_MODES.includes(s.focus) ? s.focus : "even",
     borderStyle: s.borderStyle, borderMm: s.borderMm, caption: s.caption, fair: s.fair,
   });
   els.presetSelect.value = s.preset;
@@ -1609,6 +1645,7 @@ function applySaved(saved, photo, loaded) {
     bitmap: photo.drawable,
     width: photo.width,
     height: photo.height,
+    faces: saved.target.faces,
     close: photo.close,
   });
   state.crop = s.crop;
@@ -1629,15 +1666,15 @@ function applySaved(saved, photo, loaded) {
   }
   state.pinsKey = pinKey();
 
-  const { cols, rows, total } = grid();
+  const { cols, rows } = grid();
   const s2 = saved.solved;
   if (intact && s2 && s2.cols === cols && s2.rows === rows) {
     stopSolve();
     const usage = new Array(state.tiles.length).fill(0);
     for (const i of s2.assigned) usage[i]++;
     state.solved = {
-      id: ++state.solveDoneSeq, key: currentSolveKey(), cols, rows, totalCells: total,
-      assigned: s2.assigned, usage, cellLabs: buildCellLabs(cols, rows),
+      id: ++state.solveDoneSeq, key: currentSolveKey(), cols, rows, tiling: s2.tiling,
+      assigned: s2.assigned, usage, cellLabs: buildCellLabs(s2.tiling),
     };
     state.previewCache = null;
     renderPreview();
@@ -1802,6 +1839,14 @@ function wireUi() {
   });
 
   wireRange(els.detailRange, "detail", () => scheduleSolve(180));
+  for (const mode of FOCUS_MODES) {
+    els[`focus-${mode}`].addEventListener("change", () => {
+      state.focus = mode;
+      updateControlLabels();
+      invalidateOutputs();
+      scheduleSolve();
+    });
+  }
   wireRange(els.blendRange, "blend", requestPreviewRender);
   wireRange(els.tintRange, "tint", requestPreviewRender);
   els.fairCheck.addEventListener("change", () => {

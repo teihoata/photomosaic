@@ -355,13 +355,13 @@ test("long captions shrink, then wrap to two lines, then end in an ellipsis", ()
 
 test("downloads go stale when the export would change, and only then", () => {
   const base = {
-    size: resolveSize({ preset: "40x50" }), sizeOk: true, crop: CENTRED, detail: 40, blend: 0.44, tint: 0.45, fair: true,
+    size: resolveSize({ preset: "40x50" }), sizeOk: true, crop: CENTRED, detail: 40, focus: "balanced", blend: 0.44, tint: 0.45, fair: true,
     borderStyle: "none", borderMm: 10, caption: "", targetVersion: 1, tileVersion: 1, solvedId: 1,
   };
   const made = exportKey(base);
   const stale = (change) => outputsAreStale(made, { ...base, ...change });
   const changes = {
-    blend: { blend: 0.2 }, tint: { tint: 0.1 }, "tile count": { detail: 41 }, "fair share": { fair: false },
+    blend: { blend: 0.2 }, tint: { tint: 0.1 }, "tile count": { detail: 41 }, "tile sizes": { focus: "faces" }, "fair share": { fair: false },
     size: { size: resolveSize({ preset: "a3" }) }, orientation: { size: resolveSize({ preset: "40x50", orientation: "landscape" }) },
     "custom size not valid": { sizeOk: false }, "new main photo": { targetVersion: 2 }, "photos added or removed": { tileVersion: 2 },
     "a tile swapped": { solvedId: 2 }, crop: { crop: { cx: 0.4, cy: 0.5, zoom: 1 } }, border: { borderStyle: "border" },

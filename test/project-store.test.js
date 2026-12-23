@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BUDGET, FORMAT, createProjectStore, restore, serialise, tileKey, withinBudget } from "../web/js/project-store.js";
+import { BUDGET, FORMAT, OLDEST, createProjectStore, restore, serialise, tileKey, withinBudget } from "../web/js/project-store.js";
+import { evenTiling, mixedTiling } from "../web/js/tiling.js";
 import { fakeIndexedDB } from "./fake-idb.js";
 
 const blob = (bytes, fill = "a") => new Blob([fill.repeat(bytes)]);
@@ -10,7 +11,7 @@ const tile = (n, bytes = 10, usedAt = 0) => ({
 const settings = { preset: "a4", detail: 16, caption: "For Mum", crop: { cx: 0.4, cy: 0.5, zoom: 2 } };
 
 function project({ tiles = [tile(1), tile(2), tile(3)], isDemo = false } = {}) {
-  const solved = { cols: 2, rows: 2, assigned: Int32Array.from([0, 1, 1, 0]) };
+  const solved = { cols: 2, rows: 2, tiling: evenTiling(2, 2), assigned: Int32Array.from([0, 1, 1, 0]) };
   const pins = new Map([[3, { tile: tiles[0], tried: new Set([tiles[1]]) }]]);
   const target = { key: "target-1", name: "me.jpg", blob: blob(20) };
   return { target, tiles, solved, pins, settings, album: { link: "https://photos.app.goo.gl/abc", title: "Trip" }, isDemo };
@@ -32,6 +33,27 @@ test("a project comes back as it was: tiles, mosaic, swaps, caption and album", 
   const pin = after.pins.get(3);
   assert.equal(pin.tile, after.tiles[0]);
   assert.deepEqual([...pin.tried], [after.tiles[1]]);
+});
+
+test("mixed tile sizes come back as they were, and a save from before them still opens", () => {
+  const before = project();
+  const tiling = mixedTiling(4, 4, Float32Array.from({ length: 16 }, (_, i) => (i < 4 ? 1 : 0)), "faces");
+  before.solved = { cols: 4, rows: 4, tiling, assigned: Int32Array.from({ length: tiling.count }, (_, i) => i % 3) };
+  before.target.faces = [{ x: 0.1, y: 0.2, w: 0.3, h: 0.4, features: [] }];
+  const { record, blobs } = serialise(before, { now: 1 });
+  const after = restore(structuredClone(record), blobs);
+  assert.deepEqual(after.solved.tiling, tiling);
+  assert.deepEqual(after.solved.assigned, before.solved.assigned);
+  assert.deepEqual(after.target.faces, before.target.faces);
+  assert.equal(restore({ ...record, solved: { ...record.solved, tiling: { per: 2, cells: [0, 0, 4] } } }, blobs).solved, null);
+
+  const old = structuredClone(serialise(project(), { now: 1 }).record);
+  old.version = 1;
+  delete old.solved.tiling;
+  delete old.target.faces;
+  const opened = restore(old, serialise(project(), { now: 1 }).blobs);
+  assert.deepEqual(opened.solved.tiling, evenTiling(2, 2));
+  assert.equal(opened.target.faces, undefined);
 });
 
 test("over budget, the oldest unused photos go first", () => {
@@ -61,7 +83,7 @@ test("a mosaic whose tiles didn't all fit is matched again, with no broken swaps
 
 test("another format, a missing main photo or no tiles is not restored", () => {
   const { record, blobs } = serialise(project(), { now: 1 });
-  assert.equal(restore({ ...record, version: FORMAT - 1 }, blobs), null);
+  assert.equal(restore({ ...record, version: OLDEST - 1 }, blobs), null);
   assert.equal(restore(record, new Map([...blobs].filter(([k]) => k !== "target-1"))), null);
   assert.equal(restore(record, new Map([["target-1", blobs.get("target-1")]])), null);
   assert.equal(restore(undefined, blobs), null);
@@ -122,7 +144,7 @@ test("an older save is thrown away, a newer one is left alone", async () => {
   const idb = fakeIndexedDB();
   const store = createProjectStore(idb);
   await store.save(serialise(project()));
-  idb.stores.get("project").get("current").version = FORMAT - 1;
+  idb.stores.get("project").get("current").version = OLDEST - 1;
   assert.equal(await store.peek(), null);
   assert.equal(idb.stores.get("project").size, 0);
   assert.equal(idb.stores.get("blobs").size, 0);

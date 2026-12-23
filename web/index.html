@@ -187,6 +187,17 @@
           <span id="tilesHint" class="sub"></span>
         </div>
         <div class="ctrl">
+          <fieldset class="choice" aria-describedby="focusHint">
+            <legend>Detail</legend>
+            <div class="segments">
+              <label for="focus-even"><input type="radio" name="focus" id="focus-even" value="even" data-lock><span>Even</span></label>
+              <label for="focus-balanced"><input type="radio" name="focus" id="focus-balanced" value="balanced" checked data-lock><span>Balanced</span></label>
+              <label for="focus-faces"><input type="radio" name="focus" id="focus-faces" value="faces" data-lock><span>Faces first</span></label>
+            </div>
+          </fieldset>
+          <span id="focusHint" class="sub"></span>
+        </div>
+        <div class="ctrl">
           <div class="row">
             <label for="blendRange">Main photo blend</label>
             <output id="blendOut" for="blendRange">44%</output>
@@ -252,7 +263,7 @@
     <h2 id="how-h">How it works</h2>
     <ol class="steps">
       <li><span class="n" aria-hidden="true">1</span><h3>Prepare</h3><p>Each photo is turned the right way up, cropped to a square that favours the top of tall photos so heads stay in, and compared with the others to leave out duplicates.</p></li>
-      <li><span class="n" aria-hidden="true">2</span><h3>Match</h3><p>Your main photo is divided into a grid. Every square gets the photo whose colours fit best, without using the same one too often or too close together.</p></li>
+      <li><span class="n" aria-hidden="true">2</span><h3>Match</h3><p>Your main photo is divided into tiles, smaller where there are faces and fine shapes. Each gets the photo whose colours, light and edges fit best, without using the same one too often or too close together.</p></li>
       <li><span class="n" aria-hidden="true">3</span><h3>Finish</h3><p>A little of your main photo is blended back in, so it's clear from across the room and still made of real photos up close.</p></li>
     </ol>
   </section>
