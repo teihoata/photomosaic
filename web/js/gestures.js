@@ -4,6 +4,14 @@
  */
 const SLOP = 6;
 
+/**
+ * Whether a wheel event means zoom rather than the page scrolling.
+ * Ctrl/Cmd held zooms, and a trackpad pinch arrives as a wheel with ctrlKey set.
+ */
+export function wheelZooms(e) {
+  return e.ctrlKey || e.metaKey;
+}
+
 export function attachGestures(el, { pan, zoom, tap, end }) {
   const pointers = new Map();
   let travelled = 0;
@@ -56,17 +64,18 @@ export function attachGestures(el, { pan, zoom, tap, end }) {
   // Two fingers are always ours: without this the page scrolls while pinching.
   el.addEventListener("touchmove", (e) => e.touches.length > 1 && e.preventDefault(), { passive: false });
 
+  // A plain wheel belongs to the page: only Ctrl/Cmd (or a trackpad pinch) zooms.
   el.addEventListener(
     "wheel",
     (e) => {
+      if (!wheelZooms(e)) return;
       const r = box();
       const step = e.deltaMode === 1 ? 16 : 1;
-      const factor = Math.exp(-Math.max(-200, Math.min(200, e.deltaY * step)) * (e.ctrlKey ? 0.01 : 0.002));
-      // Only swallow the scroll if it changed something, so a fitted preview doesn't trap the page.
-      if (zoom(factor, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)) {
-        e.preventDefault();
-        end();
-      }
+      const factor = Math.exp(-Math.max(-200, Math.min(200, e.deltaY * step)) * 0.01);
+      // Keep the browser's own page zoom out of it even at the zoom limit.
+      e.preventDefault();
+      zoom(factor, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+      end();
     },
     { passive: false }
   );
