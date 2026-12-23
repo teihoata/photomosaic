@@ -5,6 +5,7 @@ import { dedupeTiles, findGroupNames, runPool } from "../web/js/library.js";
 import { readZipEntries } from "../web/js/zip.js";
 import { nextBestTile, solveMatch } from "../web/js/match.js";
 import { FIT, cellRect, hitCell, maxScale, panBy, reveal, visibleCells, zoomAt } from "../web/js/viewer.js";
+import { wheelZooms } from "../web/js/gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "../web/js/crop.js";
 import { fitCaption, pageLayout } from "../web/js/layout.js";
 import { drawCover } from "../web/js/imaging.js";
@@ -250,6 +251,14 @@ test("zooming keeps the point under the finger, and never leaves the page", () =
   assert.deepEqual(panBy(view, -99, -99, max), { scale: 4, x: 0.75, y: 0.75 });
   assert.deepEqual(zoomAt(view, 0.01, 0.5, 0.5, max), FIT);
   assert.equal(zoomAt(FIT, 1000, 0, 0, max).scale, max);
+});
+
+test("a plain wheel scrolls the page; Ctrl/Cmd or a pinch zooms", () => {
+  assert.equal(wheelZooms({ ctrlKey: false, metaKey: false, deltaY: -120 }), false);
+  assert.equal(wheelZooms({ ctrlKey: false, metaKey: false, deltaY: 120 }), false);
+  assert.equal(wheelZooms({ ctrlKey: true, metaKey: false, deltaY: 120 }), true);
+  assert.equal(wheelZooms({ ctrlKey: false, metaKey: true, deltaY: -120 }), true);
+  assert.equal(wheelZooms({ ctrlKey: true, metaKey: true }), true);
 });
 
 test("taps find the right cell, zoomed or inside a border", () => {
