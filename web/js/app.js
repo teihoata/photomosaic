@@ -1069,8 +1069,9 @@ function loadTileBitmaps(tiles) {
 function dropZoomCaches() {
   for (const bitmap of tileBitmaps.values()) closeIfPossible(bitmap);
   tileBitmaps.clear();
-  for (const cell of state.previewCache?.cells.values() ?? []) cell.width = cell.height = 0;
-  state.previewCache?.cells.clear();
+  // No cells yet if the frame was built under Show original and never drawn.
+  for (const cell of state.previewCache?.cells?.values() ?? []) cell.width = cell.height = 0;
+  state.previewCache?.cells?.clear();
 }
 
 function redrawSoon() {
@@ -1342,7 +1343,6 @@ async function exportFiles(dpi = null) {
   state.exporting = controller;
   clearOutputs();
   showError(els.exportError, "");
-  dropZoomCaches();
   const size = dpi ? atDpi(state.size, dpi) : state.size;
   const maxCanvasPixels = window.MOSAIC_CONFIG?.maxCanvasPixels; // set only to test a phone's limit
   els.exportWrap.hidden = false;
@@ -1353,6 +1353,7 @@ async function exportFiles(dpi = null) {
     els.exportProgress.value = pct;
   };
   try {
+    dropZoomCaches();
     const files = await renderOutputs({
       target: state.target,
       crop: state.crop,
