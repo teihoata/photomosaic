@@ -154,7 +154,25 @@
       <section id="step3" class="step" aria-labelledby="step3-h">
         <div class="step-head"><span class="num" aria-hidden="true">3</span><h2 id="step3-h">Tune and export</h2></div>
         <div class="ctrl">
-          <div class="ctrl-grid">
+          <fieldset class="choice" id="kindField">
+            <legend>What to make</legend>
+            <div class="segments two">
+              <label for="kind-one"><input type="radio" name="kind" id="kind-one" value="one" checked data-lock><span>One frame</span></label>
+              <label for="kind-wall"><input type="radio" name="kind" id="kind-wall" value="wall" data-lock><span>Wall piece</span></label>
+            </div>
+          </fieldset>
+          <div id="wallFields" hidden>
+            <span class="sub">One picture across several frames, far bigger than one print.</span>
+            <div class="ctrl-grid wall-grid">
+              <div><label for="wallLayout">Panels</label><select id="wallLayout" data-lock></select></div>
+              <div><label for="wallPanel">Frame size</label><select id="wallPanel" data-lock></select></div>
+              <div><label for="wallTurn">Frames turned</label><select id="wallTurn" data-lock><option value="auto">Automatic</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
+              <div><label for="wallGap">Gap (cm)</label><input type="number" id="wallGap" min="0" max="20" step="0.5" inputmode="decimal" data-lock></div>
+              <div><label for="wallEdge">Frame edge (cm)</label><input type="number" id="wallEdge" min="0" max="10" step="0.1" inputmode="decimal" aria-describedby="wallEdgeHint" data-lock></div>
+            </div>
+            <span id="wallEdgeHint" class="sub">The gap is measured between the frames. The edge is the frame's own border, seen from the front. Use 0 for unframed panels. The photo behind the gaps and edges isn't printed, so lines carry on across the frames.</span>
+          </div>
+          <div class="ctrl-grid" id="presetFields">
             <div>
               <label for="presetSelect">Size</label>
               <select id="presetSelect" data-lock></select>
@@ -177,6 +195,8 @@
           </fieldset>
           <p id="sizeError" class="error" role="alert" hidden></p>
           <span id="sizeHint" class="sub"></span>
+          <p id="wallTotal" class="wall-total" hidden></p>
+          <p id="wallNeeds" class="sub" role="status" hidden></p>
         </div>
         <div class="ctrl">
           <div class="row">
@@ -205,7 +225,7 @@
           <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01" aria-describedby="blendHint" data-lock>
           <span id="blendHint" class="sub">Higher shows more of your main photo. Lower shows more of the tiles.</span>
         </div>
-        <div class="ctrl">
+        <div class="ctrl" id="borderCtrl">
           <label for="borderSelect">Border and caption</label>
           <select id="borderSelect" data-lock>
             <option value="none" selected>None</option>
@@ -242,6 +262,16 @@
           </div>
         </details>
 
+        <div class="ctrl" id="wallExportCtrl" hidden>
+          <label for="wallFormat">Files for each panel</label>
+          <select id="wallFormat" data-lock>
+            <option value="pdf" selected>Print-shop PDF</option>
+            <option value="jpeg">JPEG, for a photo lab</option>
+            <option value="both">Both</option>
+          </select>
+          <label class="check" for="wallBleed" id="wallBleedField"><input type="checkbox" id="wallBleed" data-lock><span>Add 3 mm bleed and crop marks to the PDFs<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
+          <span id="wallFiles" class="sub"></span>
+        </div>
         <div class="btns">
           <button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button>
           <button type="button" id="revealBtn" class="big" disabled>Make a reveal clip</button>
@@ -318,7 +348,11 @@
           <label for="wallColour">Frame</label>
           <select id="wallColour"></select>
         </div>
-        <label class="check" for="wallMat"><input type="checkbox" id="wallMat" checked><span>With a mat</span></label>
+        <div id="wallGuideField" hidden>
+          <label for="wallGuide">For size</label>
+          <select id="wallGuide"></select>
+        </div>
+        <label class="check" id="wallMatField" for="wallMat"><input type="checkbox" id="wallMat" checked><span>With a mat</span></label>
       </div>
       <p id="wallMeta" class="sub"></p>
     </div>

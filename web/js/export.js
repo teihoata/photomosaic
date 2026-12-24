@@ -27,17 +27,17 @@ function smoothContext(canvas, options) {
   return ctx;
 }
 
-function release(canvas) {
+export function release(canvas) {
   canvas.width = 0;
   canvas.height = 0;
 }
 
 /** Browsers over their canvas limit draw nothing and raise no error, so check. */
-function makeFullCanvas(width, height, maxPixels = Infinity) {
+export function makeFullCanvas(width, height, maxPixels = Infinity, options = undefined) {
   if (width * height > maxPixels) throw new CanvasTooLargeError();
   const canvas = makeCanvas(width, height);
   try {
-    const ctx = smoothContext(canvas);
+    const ctx = smoothContext(canvas, options);
     ctx.fillStyle = BACKDROP;
     ctx.fillRect(0, 0, width, height);
     if (ctx.getImageData(width - 1, height - 1, 1, 1).data[3] !== 255) throw new CanvasTooLargeError();
@@ -49,7 +49,7 @@ function makeFullCanvas(width, height, maxPixels = Infinity) {
 }
 
 /** Decodes tiles at full tile size, keeping recently used ones. */
-function createTileDecoder(tiles) {
+export function createTileDecoder(tiles) {
   const cache = new Map();
   return {
     async load(indices) {
