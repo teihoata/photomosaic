@@ -32,11 +32,18 @@ export function pixelEdges(polys, W, H) {
  */
 export function coverageWindow(edges, x0, y0, w, h) {
   const out = new Uint8Array(w * h);
-  const near = edges.filter((e) => e[3] > y0 && e[1] < y0 + h);
+  // Each row looks only at the edges that reach it, so a long outline costs what it crosses.
+  const starting = Array.from({ length: h }, () => []);
+  for (const e of edges) {
+    if (e[3] > y0 && e[1] < y0 + h) starting[Math.max(0, Math.floor(e[1] - y0))].push(e);
+  }
+  let near = [];
   const row = new Float32Array(w + 1);
   const xs = [];
   for (let y = 0; y < h; y++) {
     row.fill(0);
+    near = near.filter((e) => e[3] > y0 + y);
+    for (const e of starting[y]) near.push(e);
     for (let s = 0; s < SUB; s++) {
       const at = y0 + y + (s + 0.5) / SUB;
       xs.length = 0;
@@ -171,16 +178,25 @@ export function hiddenTiles(look, { ucols, urows, count, xs, ys, sizes }) {
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const MAX_NUMBERS = 60000;
+/**
+ * Limits that bound the work of rasterising an outline from somewhere else. The
+ * busiest the studio draws (14 letters) has about 21,000 numbers, and edges
+ * that add up to 64 times the mosaic's height; the cost grows with both.
+ */
+const MAX_NUMBERS = 30000;
+const MAX_CLIMB = 100;
 
 /** A clean copy of a look from somewhere else (an upload), or null if it isn't one. */
 export function checkLook(look) {
   const polys = look?.polys;
   if (!Array.isArray(polys) || !polys.length || polys.length > 500) return null;
   let total = 0;
+  let climb = 0;
   for (const p of polys) {
     if (!Array.isArray(p) || p.length < 6 || p.length % 2 || (total += p.length) > MAX_NUMBERS) return null;
     if (!p.every((n) => typeof n === "number" && n >= -0.1 && n <= 1.1)) return null;
+    for (let i = 1; i < p.length; i += 2) climb += Math.abs(p[(i + 2) % p.length] - p[i]);
+    if (climb > MAX_CLIMB) return null;
   }
   const { mode, outside, colours, soft } = look;
   if (!["natural", "tint", "gradient"].includes(mode) || !["white", "soft", "ghost"].includes(outside)) return null;
