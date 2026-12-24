@@ -136,7 +136,7 @@ export function createExploreDialog(els, getScene) {
       }
       await step("Writing the file…", 97);
       const manifest = buildManifest({
-        title: scene.title, caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint,
+        title: scene.title, caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint, shape: scene.shape,
       });
       const blob = new Blob([buildHtml({ manifest, ...pictures, script })], { type: "text/html" });
       if (blob.size > MAX_FILE_BYTES * 1.1) throw new Error(`The file came out at ${formatMb(blob.size)}, too big to open reliably on a phone. Choose a smaller size.`);

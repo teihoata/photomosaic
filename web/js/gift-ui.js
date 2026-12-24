@@ -5,6 +5,8 @@
  */
 import { yieldToBrowser } from "./imaging.js";
 import { dataUri, largeCopy, loadScript, renderPictures, shrink } from "./explore-build.js";
+import { nearestShown } from "./tiling.js";
+import { hiddenTiles } from "./shape-paint.js";
 import { MAX_FILE_BYTES, QUALITIES, buildManifest, dedupeAssigned, fitQuality } from "./explore-pack.js";
 import { FILE_LASTS, GIFT_MODULES, MAX_MOMENTS, SITE_URL, buildGiftHtml, cleanGift, tileFor } from "./gift-pack.js";
 import { cardAddress, giftCardPdf } from "./gift-card.js";
@@ -130,8 +132,10 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const { cells } = dedupeAssigned(scene.assigned);
     const tiles = photos.map((i) => scene.tiles[i]);
     const moments = [...pins].map(([tile, caption]) => ({ photo: tiles.indexOf(tile), caption })).filter((m) => m.photo >= 0);
-    const chosen = starter ? tileFor(cells, tiles.indexOf(starter), scene.tiling) : -1;
-    const start = chosen >= 0 ? chosen : scene.tiling.owner[Math.floor(scene.tiling.urows * 0.42) * scene.tiling.ucols + Math.floor(scene.tiling.ucols / 2)];
+    const hidden = scene.shape ? hiddenTiles(scene.shape, scene.tiling) : null;
+    const chosen = starter ? tileFor(cells, tiles.indexOf(starter), scene.tiling, hidden) : -1;
+    const middle = scene.tiling.owner[Math.floor(scene.tiling.urows * 0.42) * scene.tiling.ucols + Math.floor(scene.tiling.ucols / 2)];
+    const start = chosen >= 0 ? chosen : nearestShown(scene.tiling, hidden, middle);
     const gift = cleanGift(
       { to: els.giftTo.value, from: els.giftFrom.value, message: els.giftMessage.value, start, moments },
       { photos: photos.length, tiles: scene.tiling.count }
@@ -158,7 +162,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     }
     await step("Wrapping it…", 97);
     const manifest = buildManifest({
-      title: "A present for you", caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint,
+      title: "A present for you", caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint, shape: scene.shape,
     });
     return { manifest, ...pictures, script, gift };
   }

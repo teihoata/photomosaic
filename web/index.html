@@ -42,6 +42,12 @@
     <h1>One picture, made of <em>hundreds</em> of your photos.</h1>
     <p class="lede">Choose a main photo, add the photos to build it from, and download a file ready to print or share.</p>
     <div class="btns"><button type="button" id="demoBtn" data-lock>Try the demo</button></div>
+    <div class="examples" role="group" aria-labelledby="examples-h">
+      <p id="examples-h" class="sub">Or make a number, a word or a shape from them:</p>
+      <button type="button" class="example" id="example-fifty" data-lock><img src="examples/fifty.jpg" width="480" height="360" alt="The number 50 filled with photos, shading from orange to purple"><span>A big “50”</span></button>
+      <button type="button" class="example" id="example-mum" data-lock><img src="examples/mum.jpg" width="480" height="360" alt="The word MUM in photos tinted red, on a cream background"><span>“MUM”</span></button>
+      <button type="button" class="example" id="example-heart" data-lock><img src="examples/heart.jpg" width="480" height="360" alt="A heart filled with photos, with faint photos around it"><span>A heart</span></button>
+    </div>
   </section>
 
   <p id="crash" class="error" role="alert" hidden>Something went wrong and the page may not work properly. <a href="">Reload the page</a> to start again.</p>
@@ -60,6 +66,42 @@
     <div class="panel panel-a">
       <section id="step1" class="step" aria-labelledby="step1-h">
         <div class="step-head"><span class="num" aria-hidden="true">1</span><h2 id="step1-h">Choose your main photo</h2></div>
+        <fieldset class="choice start-choice">
+          <legend class="sr">What the mosaic looks like</legend>
+          <div class="segments two">
+            <label for="start-portrait"><input type="radio" name="start" id="start-portrait" value="portrait" checked data-lock><span>Portrait</span></label>
+            <label for="start-shape"><input type="radio" name="start" id="start-shape" value="shape" data-lock><span>Shape</span></label>
+          </div>
+        </fieldset>
+        <div id="shapeFields" class="ctrl" hidden>
+          <fieldset class="choice">
+            <legend class="sr">Kind of shape</legend>
+            <div class="segments two">
+              <label for="shape-text"><input type="radio" name="shapeKind" id="shape-text" value="text" checked data-lock><span>Number or word</span></label>
+              <label for="shape-figure"><input type="radio" name="shapeKind" id="shape-figure" value="figure" data-lock><span>Picture</span></label>
+            </div>
+          </fieldset>
+          <div id="shapeTextFields">
+            <label for="shapeText">Your number or word</label>
+            <input type="text" id="shapeText" value="50" maxlength="14" autocomplete="off" data-lock>
+            <label for="shapeFont">Font</label>
+            <select id="shapeFont" data-lock></select>
+          </div>
+          <fieldset id="shapeFigureFields" class="choice" hidden>
+            <legend class="sr">Picture</legend>
+            <div class="figures">
+              <label for="figure-heart"><input type="radio" name="figure" id="figure-heart" value="heart" checked data-lock><span><svg viewBox="40 40 920 860" aria-hidden="true"><path d="M500 900C440 840 60 620 40 330C25 140 165 40 295 40C390 40 465 100 500 180C535 100 610 40 705 40C835 40 975 140 960 330C940 620 560 840 500 900Z"/></svg><em>Heart</em></span></label>
+              <label for="figure-star"><input type="radio" name="figure" id="figure-star" value="star" data-lock><span><svg viewBox="24 0 952 905" aria-hidden="true"><path d="M500 0L639 309L976 345L724 573L794 905L500 736L206 905L276 573L24 345L361 309Z"/></svg><em>Star</em></span></label>
+              <label for="figure-circle"><input type="radio" name="figure" id="figure-circle" value="circle" data-lock><span><svg viewBox="0 0 1000 1000" aria-hidden="true"><path d="M1000 500C1000 776.1500000000001 776.1500000000001 1000 500 1000C223.84999999999997 1000 0 776.1500000000001 0 500C0 223.84999999999997 223.84999999999997 0 500 0C776.1500000000001 0 1000 223.84999999999997 1000 500Z"/></svg><em>Circle</em></span></label>
+              <label for="figure-house"><input type="radio" name="figure" id="figure-house" value="house" data-lock><span><svg viewBox="15 30 970 910" aria-hidden="true"><path d="M500 30L690 195L690 80L830 80L830 318L985 455L860 455L860 940L590 940L590 660L410 660L410 940L140 940L140 455L15 455Z"/></svg><em>House</em></span></label>
+              <label for="figure-paw"><input type="radio" name="figure" id="figure-paw" value="paw" data-lock><span><svg viewBox="13 45 974 906" aria-hidden="true"><path d="M500 470C640 470 700 580 790 680C880 780 860 940 720 950C630 958 580 900 500 900C420 900 370 958 280 950C140 940 120 780 210 680C300 580 360 470 500 470ZM237 455C237 535.0835 186.8576 600 125 600C63.142399999999995 600 13 535.0835 13 455C13 374.9165 63.142399999999995 310 125 310C186.8576 310 237 374.9165 237 455ZM467 210C467 301.1295 412.3806 375 345 375C277.6194 375 223 301.1295 223 210C223 118.87049999999999 277.6194 45 345 45C412.3806 45 467 118.87049999999999 467 210ZM777 210C777 301.1295 722.3806 375 655 375C587.6194 375 533 301.1295 533 210C533 118.87049999999999 587.6194 45 655 45C722.3806 45 777 118.87049999999999 777 210ZM987 455C987 535.0835 936.8576 600 875 600C813.1424 600 763 535.0835 763 455C763 374.9165 813.1424 310 875 310C936.8576 310 987 374.9165 987 455Z"/></svg><em>Paw</em></span></label>
+              <label for="figure-nz"><input type="radio" name="figure" id="figure-nz" value="nz" data-lock><span><svg viewBox="35 42 908 1285" aria-hidden="true"><path d="M501.0 43.0L528.8 42.0L525.0 62.0L547.5 82.0L566.3 98.0L607.5 118.0L624.8 118.0L626.2 145.0L643.5 185.0L656.3 225.0L661.5 260.0L657.0 285.0L675.0 290.0L697.5 300.0L702.0 320.0L715.5 310.0L709.5 275.0L699.0 248.0L731.3 270.0L742.5 315.0L761.3 362.0L810.0 390.0L847.5 400.0L892.5 372.0L907.5 355.0L942.0 369.0L927.0 435.0L924.0 465.0L900.0 475.0L897.0 525.0L885.0 527.0L881.3 507.0L855.0 506.0L821.2 545.0L832.5 565.0L813.7 600.0L795.0 645.0L768.8 690.0L746.2 725.0L697.5 761.0L682.5 742.0L664.5 735.0L646.5 730.0L673.5 685.0L690.0 648.0L690.0 622.0L675.0 595.0L645.0 582.0L615.0 560.0L582.0 528.0L603.8 502.0L645.0 482.0L654.0 430.0L660.0 380.0L652.5 335.0L637.5 305.0L613.5 240.0L588.7 200.0L555.0 152.0L532.5 118.0L523.5 75.0ZM501.0 650.0L526.5 654.0L501.0 656.0L513.0 682.0L528.8 700.0L546.0 727.0L581.3 698.0L592.5 674.0L598.5 695.0L625.5 702.0L622.5 725.0L606.0 745.0L621.0 773.0L600.0 800.0L577.5 842.0L547.5 892.0L505.5 922.0L505.5 955.0L532.5 972.0L526.5 990.0L487.5 984.0L435.0 1010.0L394.5 1040.0L387.0 1090.0L372.0 1112.0L354.0 1175.0L355.5 1190.0L318.8 1196.0L285.0 1245.0L225.0 1267.0L176.2 1256.0L157.5 1236.0L127.5 1220.0L105.0 1228.0L49.5 1220.0L34.5 1195.0L54.0 1160.0L75.0 1114.0L112.5 1072.0L150.0 1034.0L202.5 996.0L277.5 955.0L322.5 914.0L375.0 870.0L391.5 842.0L400.5 800.0L411.0 776.0L456.0 742.0L459.0 690.0L483.7 660.0ZM132.0 1274.0L166.5 1286.0L162.0 1308.0L136.5 1327.0L112.5 1320.0L124.5 1296.0Z"/></svg><em>New Zealand</em></span></label>
+            </div>
+          </fieldset>
+          <p id="shapeError" class="error" role="alert" hidden></p>
+          <canvas id="shapePeek" class="shape-peek" width="480" height="360" role="img" aria-label="Your shape"></canvas>
+          <label class="check" for="shapePhoto"><input type="checkbox" id="shapePhoto" data-lock><span>Show a main photo inside the shape<small>Optional. The tiles form your photo, cut to the shape.</small></span></label>
+        </div>
         <div id="targetBox" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop your main photo">
           <canvas id="targetThumb" width="112" height="112" aria-hidden="true" hidden></canvas>
           <div class="dz-copy">
@@ -114,6 +156,12 @@
         <p id="sourceError" class="error" role="alert" hidden></p>
         <div id="libraryStats" class="library-stats" hidden></div>
         <p id="importNote" class="hint" role="status" hidden></p>
+        <details id="favBox" class="help" hidden>
+          <summary>Favourite photos <span id="favCount"></span></summary>
+          <p class="sub">Tap up to 8. They go in the easiest places to see, the first one you tap first.</p>
+          <div id="favGrid" class="gift-grid"></div>
+          <button type="button" id="favMore" class="linkbtn" hidden>Show more photos</button>
+        </details>
       </section>
     </div>
 
@@ -198,6 +246,28 @@
           <p id="wallTotal" class="wall-total" hidden></p>
           <p id="wallNeeds" class="sub" role="status" hidden></p>
         </div>
+        <div id="lookFields" class="ctrl" hidden>
+          <fieldset class="choice">
+            <legend>Colour</legend>
+            <div class="segments">
+              <label for="mode-natural"><input type="radio" name="mode" id="mode-natural" value="natural" checked data-lock><span>Natural</span></label>
+              <label for="mode-tint"><input type="radio" name="mode" id="mode-tint" value="tint" data-lock><span>One colour</span></label>
+              <label for="mode-gradient"><input type="radio" name="mode" id="mode-gradient" value="gradient" data-lock><span>Gradient</span></label>
+            </div>
+          </fieldset>
+          <label id="tintColourField" class="swatch" for="tintColour" hidden><input type="color" id="tintColour" value="#c0392b" data-lock> Colour</label>
+          <div id="gradientFields" class="swatches" hidden>
+            <label class="swatch" for="fromColour"><input type="color" id="fromColour" value="#e8702a" data-lock> From the left</label>
+            <label class="swatch" for="toColour"><input type="color" id="toColour" value="#7b2d8e" data-lock> To the right</label>
+          </div>
+          <label for="outsideSelect">Outside the shape</label>
+          <select id="outsideSelect" data-lock>
+            <option value="white">White</option>
+            <option value="soft">A soft colour</option>
+            <option value="ghost">Faint photos</option>
+          </select>
+          <label id="softColourField" class="swatch" for="softColour" hidden><input type="color" id="softColour" value="#f3e9d7" data-lock> Background colour</label>
+        </div>
         <div class="ctrl">
           <div class="row">
             <label for="detailRange">Tiles along the short side</label>
@@ -206,7 +276,7 @@
           <input type="range" id="detailRange" min="16" max="72" value="40" step="1" aria-describedby="tilesHint" data-lock>
           <span id="tilesHint" class="sub"></span>
         </div>
-        <div class="ctrl">
+        <div class="ctrl" id="focusCtrl">
           <fieldset class="choice" aria-describedby="focusHint">
             <legend>Detail</legend>
             <div class="segments">
@@ -217,7 +287,7 @@
           </fieldset>
           <span id="focusHint" class="sub"></span>
         </div>
-        <div class="ctrl">
+        <div class="ctrl" id="blendCtrl">
           <div class="row">
             <label for="blendRange">Main photo blend</label>
             <output id="blendOut" for="blendRange">44%</output>
@@ -246,7 +316,7 @@
         </div>
         <details class="help more">
           <summary>More options</summary>
-          <div class="ctrl">
+          <div class="ctrl" id="tintCtrl">
             <div class="row">
               <label for="tintRange">Tile tint</label>
               <output id="tintOut" for="tintRange">45%</output>
@@ -333,6 +403,7 @@
       <p id="tileUses" class="sub"></p>
       <div class="btns">
         <button type="button" id="swapTileBtn">Use a different photo here</button>
+        <button type="button" id="favTileBtn" hidden>Make it a favourite</button>
         <button type="button" id="removeTileBtn">Don't use this photo</button>
         <button type="button" id="closeCardBtn" class="ghost">Close</button>
       </div>

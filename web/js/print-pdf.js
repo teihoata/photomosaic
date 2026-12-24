@@ -234,19 +234,19 @@ const photoName = (tile) => (tile.album ? `From the album “${tile.group}”` :
  * @param {{blob:Blob,name?:string,album?:boolean,group?:string}[]} o.tiles
  * @param {(done:number,total:number)=>Promise<void>|void} [o.onProgress] may throw to cancel
  */
-export async function keyPdf({ preview, inner, tiles, tiling, assigned, title, date = new Date(), onProgress }) {
+export async function keyPdf({ preview, inner, tiles, tiling, assigned, hidden = null, title, date = new Date(), onProgress }) {
   const pdf = createPdf({ title: `Photo key: ${title}`, date });
   const image = await pdf.jpeg(preview);
   const { cols, rows, per, xs, ys, sizes } = tiling;
   const grid = { cols, rows };
   const whole = { c0: 0, c1: cols, r0: 0, r1: rows };
-  const { photos, numberAt } = photoIndex(tiling, assigned);
+  const { photos, numberAt } = photoIndex(tiling, assigned, hidden);
   const maps = sections(cols, rows);
 
   // Overview: the whole mosaic with the grid, and which map page covers what.
   {
     const page = new Content();
-    heading(page, "Photo key", fitText(`${title} · ${photos.length} photos in ${tiling.count} places`, A4.width - EDGE * 2, 10));
+    heading(page, "Photo key", fitText(`${title} · ${photos.length} photos in ${numberAt.reduce((n, p) => n + (p > 0), 0)} places`, A4.width - EDGE * 2, 10));
     const box = mapBox(regionAspect(inner, image, grid, whole));
     drawRegion(page, image, inner, grid, whole, box);
     page.stroke(1, 0.25);

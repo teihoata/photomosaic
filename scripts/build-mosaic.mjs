@@ -212,8 +212,19 @@ async function wallPlan(args, targetPath) {
   return wall;
 }
 
+/** --text or --shape asks for a shape mosaic, made by shape-mosaic.mjs. */
+async function shapeMain(argv) {
+  if (!fs.existsSync(INDEX_PATH)) throw new Error(`Tile index not found at ${INDEX_PATH}.\nRun \`npm run prepare-tiles\` first.`);
+  const { tiles } = JSON.parse(fs.readFileSync(INDEX_PATH, "utf8"));
+  if (!tiles?.length) throw new Error("Tile index is empty. Add photos and run `npm run prepare-tiles`.");
+  const { buildShape } = await import("./shape-mosaic.mjs");
+  await buildShape(argv, { tiles, tilesDir: TILES_DIR, outDir: OUT_DIR, findTarget: findTargetImage });
+}
+
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv.includes("--text") || argv.includes("--shape")) return shapeMain(argv);
+  const args = parseArgs(argv);
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   if (!fs.existsSync(INDEX_PATH)) {

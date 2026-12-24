@@ -4,6 +4,7 @@
  * the gift page after explore-runtime.js. No server and no network.
  */
 import { evenTiling, unpackTiling } from "./tiling.js";
+import { hiddenTiles } from "./shape-paint.js";
 import { FLIGHT_MS, flightCamera, settle, tileFlight } from "./gift-motion.js";
 
 const MOMENT_MS = 4500;
@@ -14,6 +15,8 @@ export function startGift(doc) {
   const data = JSON.parse($("data").textContent);
   const { gift, page } = data;
   const tiling = data.tiling ? unpackTiling(data.cols, data.rows, data.tiling) : evenTiling(data.cols, data.rows);
+  // Blank tiles of a shape mosaic never fly in.
+  const hidden = data.shape ? hiddenTiles(data.shape, tiling) : null;
   const calm = () => win.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const still = $("still");
   const canvas = $("flight");
@@ -127,6 +130,7 @@ export function startGift(doc) {
       ctx.fillRect(0, 0, W, H);
       const cover = settle(t);
       for (let i = 0; i < tiling.count && cover < 1; i++) {
+        if (hidden?.[i]) continue;
         const p = tileFlight(t, away[i], far, ((i * 2654435761) % 1000) / 1000);
         const image = i === s && sharp.complete && sharp.naturalWidth ? sharp : images[data.cells[i]];
         if (p <= 0 || !image.complete || !image.naturalWidth) continue;

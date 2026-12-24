@@ -6,7 +6,7 @@
 import { SIG_LENGTH, SIG_SIDE, cellSignatures } from "./signature.js";
 import { PROBE, detectFaces, facesInCrop, scoreDetail } from "./detail-map.js";
 import {
-  FOCUS_MODES, allowedSizes, evenTiling, hitTile, mixedTiling, sizeCounts, stepTile, tileRect, tilesIn, usualCell,
+  FOCUS_MODES, allowedSizes, evenTiling, hitTile, mixedTiling, sizeCounts, stepTile, tileRect, tilesIn, usualCell, nearestShown,
 } from "./tiling.js";
 import {
   makeCanvas, canvasToBlob, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
@@ -28,10 +28,14 @@ import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
 import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
-import { BUDGET, createProjectStore, serialise } from "./project-store.js";
+import { BUDGET, createProjectStore, serialise, tileKey } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
 import { createExploreDialog } from "./explore-ui.js";
 import { createGiftDialog } from "./gift-ui.js";
+import {
+  FONTS, SHAPE_DEFAULTS, boundsOf, loadFont, makeLook, planShape, shapeCellLabs, shapeName, shapePolys, tilePlan,
+} from "./shape.js";
+import { paintShape } from "./shape-paint.js";
 import { exploreTitle } from "./explore-pack.js";
 import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
 import { FRAME_COLOURS, SCALE_GUIDES, drawWall, drawWallPiece } from "./wall.js";
@@ -45,12 +49,22 @@ const PREVIEW_TARGET_WIDTH = 960;
 const FEW_PHOTOS = 100;
 const ONE_FRAME_DETAIL = { min: 16, max: 72 };
 const SOLVER_DEFAULTS = { seed: 42, minDist: 9, usageWeight: 2200, fairReuse: 4 };
+const MAX_FAVOURITES = 8;
+const FAVOURITES_PAGE = 40;
+/** Stands in for the main photo in a save of a shape mosaic made without one. */
+const NO_PHOTO = "shape-none";
 
 const els = {};
 for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
 
 const state = {
-  target: null,
+  target: null, // what the tiles are matched and finished against: see syncTarget()
+  photo: null, // the person's own main photo
+  shapeOn: false,
+  shape: { ...SHAPE_DEFAULTS },
+  polys: null, // the shape's outlines, in their own units
+  polysKey: "",
+  favourites: [], // tiles, best spot first
   targetVersion: 0,
   tiles: [],
   groupNames: [],
@@ -142,6 +156,271 @@ function recomputeGroups() {
   state.groupCounts = counts;
 }
 
+// --- Shape -----------------------------------------------------------------
+const showsPhoto = () => Boolean(state.shapeOn && state.shape.photo && state.photo);
+/** A plain shape has no picture to blend or tint towards. */
+const blendNow = () => (state.shapeOn && !showsPhoto() ? 0 : state.blend);
+const tintNow = () => (state.shapeOn && !showsPhoto() ? 0 : state.tint);
+const geometryOf = ({ kind, text, figure, font }) => (kind === "text" ? `text|${text}|${font}` : `figure|${figure}`);
+/** Everything about the shape that changes which tiles there are. */
+const shapeSolveKey = () =>
+  state.shapeOn ? [state.polysKey, state.shape.outside === "ghost", showsPhoto(), ...state.favourites.map(tileKey)].join("|") : "";
+/** Everything about the shape that changes the files. */
+const shapeFileKey = () => (state.shapeOn ? JSON.stringify([state.polysKey, state.shape, state.favourites.map(tileKey)]) : "");
+
+let lookCache = null;
+/** The shape placed on the mosaic as it is now sized and coloured, or null. */
+function lookNow() {
+  if (!state.shapeOn || !state.polys) return null;
+  const aspect = printAspect();
+  const { mode, outside, tint, from, to, soft } = state.shape;
+  const key = [state.polysKey, aspect, mode, outside, tint, from, to, soft].join("|");
+  if (lookCache?.key !== key) lookCache = { key, look: makeLook(state.shape, state.polys, aspect) };
+  return lookCache.look;
+}
+
+/** The shape's own proportions, so "match my photo" can match the shape instead. */
+function shapeBox() {
+  if (!state.polys) return null;
+  const box = boundsOf(state.polys);
+  return { width: box.w, height: box.h };
+}
+
+let flat = null;
+/** A plain picture to stand where the main photo would. */
+function flatPicture() {
+  if (!flat) {
+    const canvas = makeCanvas(64, 64);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#7a685e";
+    ctx.fillRect(0, 0, 64, 64);
+    flat = { bitmap: canvas, width: 64, height: 64, faces: [], close() {} };
+  }
+  flat.name = shapeName(state.shape);
+  return flat;
+}
+
+/** Point state.target at whatever the mosaic is now made to look like. */
+function syncTarget() {
+  const next = !state.shapeOn ? state.photo : showsPhoto() ? state.photo : state.polys ? flatPicture() : null;
+  if (next === flat && flat) flatPicture(); // keeps its name current
+  if (next === state.target) return;
+  state.target = next;
+  state.targetVersion++;
+  state.previewCache = null;
+  state.showTarget = false;
+  state.crop = CENTRED;
+  state.cropMoved = false;
+}
+
+let shapeRequest = 0;
+/** Read the shape choices and draw it. Keeps the last good shape while one can't be drawn. */
+async function updateShape() {
+  const request = ++shapeRequest;
+  const choice = { ...state.shape };
+  try {
+    const font = state.shapeOn && choice.kind === "text" ? await loadFont(choice.font) : null;
+    if (request !== shapeRequest) return;
+    if (state.shapeOn) {
+      const key = geometryOf(choice);
+      if (key !== state.polysKey) {
+        state.polys = shapePolys(choice, font);
+        state.polysKey = key;
+      }
+    }
+    showError(els.shapeError, "");
+  } catch (err) {
+    if (request !== shapeRequest) return;
+    showError(els.shapeError, messageOf(err));
+  }
+  syncTarget();
+  applySize();
+  drawPeek();
+  // The outlines are already new here, so compare with what was matched, not with a moment ago.
+  const key = currentSolveKey();
+  if (state.solved?.key !== key && !(state.solveActive && state.solvingKey === key)) scheduleSolve();
+  showOutline();
+}
+
+/** On a narrow screen the preview is further down, so the shape also shows beside the choices. */
+function drawPeek() {
+  if (!state.shapeOn || !state.polys) return;
+  const canvas = els.shapePeek;
+  const { width: W, height: H } = canvas;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#7a685e";
+  ctx.fillRect(0, 0, W, H);
+  const image = ctx.getImageData(0, 0, W, H);
+  paintShape(image.data, makeLook(state.shape, state.polys, W / H), 0, 0, W, H, W, H);
+  ctx.putImageData(image, 0, 0);
+  canvas.setAttribute("aria-label", `Your shape: ${shapeName(state.shape)}`);
+}
+
+/** With nothing matched yet, the preview shows the shape itself. */
+function showOutline() {
+  if (!state.shapeOn || !state.target || hasCurrentSolution()) return;
+  renderTarget();
+  if (state.tiles.length) showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
+}
+
+function fillShapeFields() {
+  const { shape } = state;
+  els["start-shape"].checked = state.shapeOn;
+  els["start-portrait"].checked = !state.shapeOn;
+  els[`shape-${shape.kind}`].checked = true;
+  els.shapeText.value = shape.text;
+  els.shapeFont.value = shape.font;
+  els[`figure-${shape.figure}`].checked = true;
+  els[`mode-${shape.mode}`].checked = true;
+  els.tintColour.value = shape.tint;
+  els.fromColour.value = shape.from;
+  els.toColour.value = shape.to;
+  els.outsideSelect.value = shape.outside;
+  els.softColour.value = shape.soft;
+  els.shapePhoto.checked = shape.photo;
+  showShapeFields();
+}
+
+function showShapeFields() {
+  const { shape, shapeOn } = state;
+  els["step1-h"].textContent = shapeOn ? "Choose your shape" : "Choose your main photo";
+  els.shapeFields.hidden = els.lookFields.hidden = !shapeOn;
+  els.shapeTextFields.hidden = shape.kind !== "text";
+  els.shapeFigureFields.hidden = shape.kind !== "figure";
+  els.targetBox.hidden = shapeOn && !shape.photo;
+  els.focusCtrl.hidden = shapeOn;
+  els.blendCtrl.hidden = els.tintCtrl.hidden = shapeOn && !showsPhoto();
+  els.tintColourField.hidden = shape.mode !== "tint";
+  els.gradientFields.hidden = shape.mode !== "gradient";
+  els.softColourField.hidden = shape.outside !== "soft";
+  els.orientationSelect.options[0].textContent = shapeOn ? "Match my shape" : "Match my photo";
+  els.favBox.hidden = !shapeOn || !state.tiles.length;
+}
+
+/** A choice that only changes how it is painted: no new matching. */
+function repaint() {
+  showShapeFields();
+  drawPeek();
+  invalidateOutputs();
+  dropZoomCaches();
+  if (hasCurrentSolution()) renderPreview();
+  else showOutline();
+  refreshButtons();
+}
+
+function setShape(changes) {
+  const before = currentSolveKey();
+  const ghost = state.shape.outside === "ghost";
+  Object.assign(state.shape, changes);
+  showShapeFields();
+  if ("kind" in changes || "text" in changes || "figure" in changes || "font" in changes || "photo" in changes) return updateShape();
+  if ((state.shape.outside === "ghost") === ghost) return repaint();
+  invalidateOutputs();
+  applySize(before);
+}
+
+function setShapeOn(on) {
+  if (state.shapeOn === on) return;
+  stopSolve();
+  state.shapeOn = on;
+  state.view = FIT;
+  state.cursor = -1;
+  state.pins.clear();
+  els.previewMeta.textContent = "";
+  showShapeFields();
+  return updateShape().then(() => {
+    refreshPlaceholder();
+    updateLibraryStats();
+    scheduleSolve();
+  });
+}
+
+const EXAMPLES = {
+  fifty: { kind: "text", text: "50", font: "anton", mode: "gradient", outside: "white" },
+  mum: { kind: "text", text: "MUM", font: "poppins", mode: "tint", outside: "soft" },
+  heart: { kind: "figure", figure: "heart", mode: "natural", outside: "ghost" },
+};
+
+async function useExample(id) {
+  if (isBusy()) return;
+  Object.assign(state.shape, SHAPE_DEFAULTS, EXAMPLES[id], { photo: false });
+  fillShapeFields();
+  if (state.shapeOn) await updateShape();
+  else await setShapeOn(true);
+  fillShapeFields();
+  els.step1.scrollIntoView({ block: "start" });
+}
+
+// --- Favourites ------------------------------------------------------------
+let favouritesShown = FAVOURITES_PAGE;
+
+function updateFavourites() {
+  els.favBox.hidden = !state.shapeOn || !state.tiles.length;
+  els.favCount.textContent = state.favourites.length ? `(${state.favourites.length} of ${MAX_FAVOURITES})` : "(optional)";
+  if (els.favBox.hidden || !els.favBox.open) return els.favGrid.replaceChildren();
+  const list = state.tiles.slice(0, favouritesShown);
+  els.favGrid.replaceChildren(
+    ...list.map((tile, i) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.n = i;
+      button.setAttribute("aria-pressed", String(state.favourites.includes(tile)));
+      button.setAttribute("aria-label", `${tileTitle(tile)}: favourite`);
+      const canvas = makeCanvas(64, 64);
+      canvas.getContext("2d").drawImage(tile.thumb, 0, 0, 64, 64);
+      button.append(canvas);
+      return button;
+    })
+  );
+  els.favMore.hidden = state.tiles.length <= favouritesShown;
+}
+
+function toggleFavourite(tile) {
+  if (isBusy() || !tile) return;
+  const before = currentSolveKey();
+  const at = state.favourites.indexOf(tile);
+  if (at >= 0) state.favourites.splice(at, 1);
+  else if (state.favourites.length < MAX_FAVOURITES) state.favourites.push(tile);
+  else return;
+  updateFavourites();
+  invalidateOutputs();
+  if (before !== currentSolveKey()) scheduleSolve(400);
+}
+
+function wireShape() {
+  for (const { id, label } of FONTS) els.shapeFont.append(new Option(label, id));
+  for (const on of [false, true]) els[on ? "start-shape" : "start-portrait"].addEventListener("change", () => setShapeOn(on));
+  for (const kind of ["text", "figure"]) els[`shape-${kind}`].addEventListener("change", () => setShape({ kind }));
+  let typing = 0;
+  els.shapeText.addEventListener("input", () => {
+    clearTimeout(typing);
+    typing = setTimeout(() => setShape({ text: els.shapeText.value }), 250);
+  });
+  els.shapeFont.addEventListener("change", () => setShape({ font: els.shapeFont.value }));
+  for (const radio of document.querySelectorAll('input[name="figure"]')) radio.addEventListener("change", () => setShape({ figure: radio.value }));
+  for (const radio of document.querySelectorAll('input[name="mode"]')) radio.addEventListener("change", () => setShape({ mode: radio.value }));
+  for (const [id, key] of [["tintColour", "tint"], ["fromColour", "from"], ["toColour", "to"], ["softColour", "soft"]]) {
+    els[id].addEventListener("input", () => setShape({ [key]: els[id].value }));
+  }
+  els.outsideSelect.addEventListener("change", () => setShape({ outside: els.outsideSelect.value }));
+  els.shapePhoto.addEventListener("change", () => setShape({ photo: els.shapePhoto.checked }));
+  for (const id of Object.keys(EXAMPLES)) els[`example-${id}`].addEventListener("click", () => useExample(id));
+  els.favBox.addEventListener("toggle", updateFavourites);
+  els.favGrid.addEventListener("click", (e) => {
+    const button = e.target.closest("button");
+    if (button) toggleFavourite(state.tiles[button.dataset.n]);
+  });
+  els.favMore.addEventListener("click", () => {
+    favouritesShown += FAVOURITES_PAGE;
+    updateFavourites();
+  });
+  els.favTileBtn.addEventListener("click", () => {
+    const tile = state.tiles[state.solved.assigned[state.cardCell]];
+    els.tileCard.close();
+    toggleFavourite(tile);
+  });
+}
+
 /** A white border belongs to one print, so a wall piece has none. */
 const border = () => ({ style: state.wall ? "none" : state.borderStyle, borderMm: state.borderMm });
 const captionText = () => (!state.wall && state.borderStyle === "caption" ? state.caption.trim() : "");
@@ -166,7 +445,7 @@ function grid() {
 
 function currentSolveKey() {
   const { widthPx, heightPx } = mosaicSize();
-  return [detailNow(), state.focus, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
+  return [detailNow(), state.focus, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion, shapeSolveKey()].join("|");
 }
 
 function cropKey() {
@@ -220,6 +499,7 @@ function showPlaceholder(text, { pct = null, action = "" } = {}) {
 }
 
 function nextStepText() {
+  if (state.shapeOn) return state.tiles.length ? "Choose a shape above." : "Add the photos that will fill your shape, or try the demo.";
   if (!state.target && state.tiles.length === 0) return "Choose your main photo to begin, or try the demo.";
   if (!state.target) return "Now choose your main photo.";
   return "Now add the photos that will become the tiles.";
@@ -227,6 +507,11 @@ function nextStepText() {
 
 function refreshPlaceholder() {
   if (state.target && state.tiles.length > 0) return;
+  if (state.shapeOn && state.target) {
+    renderTarget();
+    setPreviewStatus(nextStepText());
+    return;
+  }
   showPlaceholder(nextStepText());
   setPreviewStatus("");
 }
@@ -238,12 +523,15 @@ function refreshButtons() {
   els.cancelPrepBtn.disabled = !state.importing || state.importing.signal.aborted;
   els.cancelExportBtn.disabled = !state.exporting || state.exporting.signal.aborted;
   els.showTargetBtn.disabled = busy || !state.target;
+  els.showTargetBtn.hidden = state.shapeOn && !showsPhoto();
   els.showTargetBtn.textContent = state.showTarget ? "Show mosaic" : "Show original";
   const grab = state.showTarget || state.view.scale > 1;
   els.viewTools.hidden = state.showTarget ? !state.target : !hasCurrentSolution();
   els.viewHint.textContent = state.showTarget
     ? "Drag and zoom your photo to place it in the frame."
-    : "Zoom in and tap a tile to see its photo. To move your main photo, choose Show original.";
+    : state.shapeOn && !showsPhoto()
+      ? "Zoom in and tap a tile to see its photo."
+      : "Zoom in and tap a tile to see its photo. To move your main photo, choose Show original.";
   els.previewCanvas.style.touchAction = grab ? "none" : "pan-y";
   els.previewCanvas.classList.toggle("zoomed", grab);
   const zoom = state.showTarget ? state.crop.zoom : state.view.scale;
@@ -274,6 +562,7 @@ function refreshButtons() {
 
 function updateLibraryStats() {
   updateWallNeeds();
+  updateFavourites();
   const total = state.tiles.length;
   const unused = hasCurrentSolution() ? state.solved.usage.reduce((n, u) => n + (u === 0), 0) : null;
   els.libraryStats.hidden = total === 0;
@@ -309,7 +598,9 @@ function updateWallNeeds() {
   if (!wall) return;
   els.wallTotal.textContent = `${cmText(wall.outerWidthCm)} × ${cmText(wall.outerHeightCm)} cm on the wall, frames and gaps included.`;
   const { cols, rows } = grid();
-  const tiles = printedTiles(wall, hasCurrentSolution() ? state.solved.tiling : evenTiling(cols, rows));
+  let tiles = printedTiles(wall, hasCurrentSolution() ? state.solved.tiling : evenTiling(cols, rows));
+  const hidden = hasCurrentSolution() && state.solved.hidden;
+  if (hidden) tiles = Math.round(tiles * (1 - hidden.reduce((n, h) => n + h, 0) / hidden.length));
   const have = state.tiles.length;
   const { needed, repeats, level } = photosNeeded(tiles, have);
   const about = `About ${num(Math.round(tiles / 100) * 100)} tiles show. For a good result, use ${num(needed)} photos or more.`;
@@ -351,9 +642,9 @@ function updateControlLabels() {
   els.detailRange.max = range.max;
   els.detailRange.value = detailNow();
   els.detailOut.textContent = String(detailNow());
-  const mixed = state.focus !== "even" && sizesAllowed().small;
+  const mixed = (state.shapeOn || state.focus !== "even") && sizesAllowed().small;
   els.tilesHint.textContent =
-    (mixed ? `Most tiles ${each}, some smaller or larger.` : `${cols} × ${rows} = ${num(total)} tiles, ${each}.`) +
+    (mixed ? `Most tiles ${each}, ${state.shapeOn ? "smaller along the edge" : "some smaller or larger"}.` : `${cols} × ${rows} = ${num(total)} tiles, ${each}.`) +
     (widthPx / cols > TILE_PREP_PX * 1.3 ? " Tiles this big will look a little soft." : "");
   for (const mode of FOCUS_MODES) els[`focus-${mode}`].checked = state.focus === mode;
   els.focusHint.textContent =
@@ -389,7 +680,7 @@ function applySize(before = currentSolveKey()) {
   try {
     if (state.wallOn) {
       const read = Object.fromEntries(Object.entries(WALL_FIELDS).map(([key, id]) => [key, els[id].value]));
-      const wall = planWall(read, state.target);
+      const wall = planWall(read, state.shapeOn ? shapeBox() : state.target);
       state.wallChoice = checkWall(read);
       state.wall = wall;
       state.size = wallSize(wall);
@@ -400,7 +691,7 @@ function applySize(before = currentSolveKey()) {
           orientation: state.orientation,
           custom: { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value },
         },
-        state.target
+        state.shapeOn ? shapeBox() : state.target
       );
       state.wall = null;
     }
@@ -420,26 +711,29 @@ function applySize(before = currentSolveKey()) {
 // --- Main photo ------------------------------------------------------------
 function drawTargetThumb() {
   const c = els.targetThumb;
-  c.hidden = !state.target;
-  if (!state.target) return;
+  const { photo } = state;
+  c.hidden = !photo;
+  if (!photo) return;
   const ctx = c.getContext("2d");
   ctx.imageSmoothingQuality = "high";
-  drawCover(ctx, state.target.bitmap, state.target.width, state.target.height, 0, 0, c.width, c.height, "center");
+  drawCover(ctx, photo.bitmap, photo.width, photo.height, 0, 0, c.width, c.height, "center");
 }
 
-function setTarget(target) {
-  if (state.target) state.target.close();
-  state.target = target;
-  state.targetVersion++;
+/** A new main photo, or none. */
+function setTarget(photo) {
+  if (state.photo) state.photo.close();
+  state.photo = photo;
   saving.forgotten = false;
+  els.targetName.textContent = photo ? photo.name : "Drop a photo here, or click to choose";
+  els.targetMeta.textContent = photo
+    ? `${num(photo.width)} × ${num(photo.height)} px. Click to change it.`
+    : "One clear face or a simple scene works best";
+  drawTargetThumb();
   state.previewCache = null;
   state.showTarget = false;
   state.crop = CENTRED;
-  els.targetName.textContent = target ? target.name : "Drop a photo here, or click to choose";
-  els.targetMeta.textContent = target
-    ? `${num(target.width)} × ${num(target.height)} px. Click to change it.`
-    : "One clear face or a simple scene works best";
-  drawTargetThumb();
+  syncTarget();
+  showShapeFields();
 }
 
 async function setTargetFile(file, { demo = false } = {}) {
@@ -641,6 +935,7 @@ function finishImport(result, { skipped = 0, notes = [] } = {}) {
   els.importNote.textContent = notes.join(" ");
   els.importNote.hidden = notes.length === 0;
   updateLibraryStats();
+  showShapeFields();
   refreshPlaceholder();
   if (state.target) scheduleSolve();
   else setPreviewStatus(`${plural(result.added, "photo")} added.`);
@@ -720,6 +1015,7 @@ function clearLibrary() {
   state.totalSkipped = 0;
   state.isDemo = false;
   state.album = null;
+  state.favourites = [];
   forgetCuration();
   invalidateOutputs();
   els.previewMeta.textContent = "";
@@ -740,11 +1036,12 @@ function clearDemo() {
 
 async function runDemo() {
   if (isBusy()) return;
-  if (!state.isDemo && (state.target || state.tiles.length > 0)) {
+  if (!state.isDemo && ((!state.shapeOn && state.photo) || state.tiles.length > 0)) {
     if (!window.confirm("Replace your main photo and photos with the demo?")) return;
   }
   clearLibrary();
-  setTarget(null);
+  // A shape needs only photos, so a main photo of the person's own stays.
+  if (!state.shapeOn) setTarget(null);
   let demo = null;
   await runImport(async (signal) => {
     demo = await makeDemoData((done, total) => {
@@ -753,7 +1050,7 @@ async function runDemo() {
     });
   });
   if (!demo) return;
-  await setTargetFile(demo.targetFile, { demo: true });
+  if (!state.shapeOn) await setTargetFile(demo.targetFile, { demo: true });
   state.isDemo = true;
   els.stage.scrollIntoView({ block: "nearest" });
   await addFiles(demo.sourceItems, { demo: true });
@@ -790,6 +1087,8 @@ function sizesAllowed() {
 /** Cut the picture into tiles, and say how much each one matters. */
 function planTiles() {
   const { cols, rows } = grid();
+  const look = lookNow();
+  if (look) return planShape(look, cols, rows, sizesAllowed(), state.favourites.length);
   const { width, height, faces } = state.target;
   const crop = cropRect(width, height, printAspect(), state.crop);
   const pixels = targetPixels(cols * PROBE, rows * PROBE);
@@ -798,6 +1097,9 @@ function planTiles() {
   const weights = Float32Array.from({ length: tiling.count }, (_, i) => scores[usualCell(tiling, i)]);
   return { tiling, weights };
 }
+
+/** A shape never puts a photo beside itself, and a plain one is matched on colour alone. */
+const solverOptions = () => ({ ...SOLVER_DEFAULTS, noTouch: state.shapeOn, meanOnly: state.shapeOn && !showsPhoto() });
 
 function terminateWorker() {
   if (state.worker) state.worker.terminate();
@@ -816,6 +1118,7 @@ function scheduleSolve(delay = 0) {
   state.solveStopped = false;
   if (state.target && state.tiles.length > 0) {
     state.solveActive = true;
+    state.solvingKey = currentSolveKey();
     if (!state.showTarget) showPlaceholder("Matching photos…", { pct: 0, action: "Cancel" });
     setPreviewStatus("Matching photos…");
     state.solveTimer = setTimeout(runSolve, delay);
@@ -847,10 +1150,10 @@ function runSolve() {
   let worker;
   let keptCellLabs;
   let tiling;
+  let hidden = null;
   try {
     const plan = planTiles();
     tiling = plan.tiling;
-    const cellLabs = buildCellLabs(tiling);
     const labs = new Float32Array(tileCount * SIG_LENGTH);
     const groupMap = new Map(state.groupNames.map((g, i) => [g, i]));
     const groupIdx = new Int32Array(tileCount);
@@ -859,15 +1162,22 @@ function runSolve() {
       groupIdx[t] = groupMap.get(tile.group);
     });
     const groupCounts = Int32Array.from(state.groupCounts);
+    const cellLabs = plan.inside
+      ? shapeCellLabs(plan.inside, labs, SIG_LENGTH, showsPhoto() ? buildCellLabs(tiling) : null)
+      : buildCellLabs(tiling);
+    hidden = plan.hidden ?? null;
     keptCellLabs = cellLabs.slice();
-    const pinned = currentPins();
+    // Favourites first, in their spots; a tile changed by hand wins over one.
+    const favourites = (plan.spots ?? []).map((cell, i) => [cell, state.tiles.indexOf(state.favourites[i])]);
+    const byHand = currentPins();
+    const pinned = [...favourites.filter(([cell]) => !byHand.some(([own]) => own === cell)), ...byHand];
     worker = new Worker(new URL("./solver-worker.js", import.meta.url), { type: "module" });
     state.worker = worker;
     worker.postMessage(
       {
         tilesCount: tileCount, labs, groupIdx, groupCounts, cellLabs, totalCells: tiling.count, cols, rows, tiling, pinned,
-        weights: plan.weights,
-        options: { ...SOLVER_DEFAULTS, fair: state.fair },
+        weights: plan.weights, hidden,
+        options: { ...solverOptions(), fair: state.fair },
       },
       [labs.buffer, groupIdx.buffer, groupCounts.buffer, cellLabs.buffer]
     );
@@ -893,6 +1203,7 @@ function runSolve() {
         assigned: msg.assigned,
         usage: msg.usageCount,
         cellLabs: keptCellLabs,
+        hidden,
       };
       state.previewCache = null;
       state.view = clampView(state.view, maxScale(tiling.ucols));
@@ -956,12 +1267,15 @@ function renderTarget() {
   drawBorder(ctx, page, W, H);
   drawTarget(ctx, x, y, w, h);
   const img = ctx.getImageData(x, y, w, h);
-  gradeTargetImageData(img.data);
+  if (showsPhoto() || !state.shapeOn) gradeTargetImageData(img.data);
+  const look = lookNow();
+  if (look) paintShape(img.data, look, 0, 0, w, h, w, h);
   ctx.putImageData(img, x, y);
   drawGaps(ctx, W, H, FIT, 0.6);
   els.previewPlaceholder.hidden = true;
   display.setAttribute("aria-label", "Your main photo in the print frame. Drag or use the arrow keys to move it, plus and minus to zoom, 0 to reset.");
-  els.previewCaption.innerHTML = "<i>Your main photo</i>, as it will be cropped.";
+  els.previewCaption.innerHTML =
+    state.shapeOn && !state.showTarget ? "<i>Your shape</i>, ready for photos." : "<i>Your main photo</i>, as it will be cropped.";
 }
 
 /** White page and caption around the mosaic; nothing at all when there is no border. */
@@ -1036,7 +1350,8 @@ function renderPreview() {
   if (!state.previewCache || state.previewCache.solvedId !== solved.id) state.previewCache = buildPreviewFrame(solved);
   const { cols, rows, tiling } = solved;
   const kinds = sizeCounts(tiling).length;
-  const grid = kinds > 1 ? `${num(tiling.count)} tiles in ${kinds} sizes` : `${cols} × ${rows} tiles`;
+  const blank = solved.hidden?.reduce((n, h) => n + h, 0) ?? 0;
+  const grid = blank ? `${num(tiling.count - blank)} photo tiles` : kinds > 1 ? `${num(tiling.count)} tiles in ${kinds} sizes` : `${cols} × ${rows} tiles`;
   els.previewMeta.textContent = grid;
   if (!state.showTarget) {
     drawPreview();
@@ -1056,10 +1371,12 @@ function renderPreview() {
 
 /** The finished preview mosaic at its own size, remade when blend or tint moves. */
 function finishedFrame(frame) {
-  const look = `${state.blend}|${state.tint}`;
+  const shape = lookNow();
+  const look = `${blendNow()}|${tintNow()}|${shape ? lookCache.key : ""}`;
   if (frame.look !== look) {
     const out = new Uint8ClampedArray(frame.baseClean.data);
-    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.tiling, frame.unitPx, state.blend, state.tint);
+    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.tiling, frame.unitPx, blendNow(), tintNow());
+    if (shape) paintShape(out, shape, 0, 0, frame.W, frame.H, frame.W, frame.H);
     frame.pixels = new ImageData(out, frame.W, frame.H);
     frame.canvas ??= makeCanvas(frame.W, frame.H);
     frame.canvas.getContext("2d").putImageData(frame.pixels, 0, 0);
@@ -1167,7 +1484,9 @@ function detailCell(bitmap, { ucols, urows, xs, ys, sizes }, i, n) {
   tctx.imageSmoothingQuality = "high";
   drawTarget(tctx, -xs[i] * unit, -ys[i] * unit, ucols * unit, urows * unit);
   const mosaic = mctx.getImageData(0, 0, n, n);
-  finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, state.blend, state.tint);
+  finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, blendNow(), tintNow());
+  const shape = lookNow();
+  if (shape) paintShape(mosaic.data, shape, xs[i] * unit, ys[i] * unit, n, n, ucols * unit, urows * unit);
   mctx.putImageData(mosaic, 0, 0);
   under.width = under.height = 0;
   return tile;
@@ -1243,7 +1562,13 @@ function onPreviewKey(e) {
   const middle = () => hitTile(tiling, state.view, 0.5, 0.5, innerFractions());
   const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (move) {
-    const at = state.cursor < 0 ? middle() : stepTile(tiling, state.cursor, ...move);
+    let at = state.cursor < 0 ? nearestShown(tiling, state.solved.hidden, middle()) : stepTile(tiling, state.cursor, ...move);
+    // Carry on over blank tiles to the next photo that way.
+    while (state.solved.hidden?.[at]) {
+      const next = stepTile(tiling, at, ...move);
+      if (next === at) return;
+      at = next;
+    }
     if (at < 0) return;
     state.cursor = at;
     setView(reveal(state.view, tileRect(tiling, at, innerFractions()), maxScale(tiling.ucols)));
@@ -1266,7 +1591,7 @@ function tileTitle(tile) {
 }
 
 function openCard(cell) {
-  if (cell < 0 || !canExplore()) return;
+  if (cell < 0 || !canExplore() || state.solved.hidden?.[cell]) return;
   state.cardCell = state.cursor = cell;
   fillCard();
   redrawSoon();
@@ -1282,11 +1607,14 @@ function fillCard() {
   const uses = state.solved.usage[state.solved.assigned[state.cardCell]];
   els.tileUses.textContent = `${folder}Used ${uses === 1 ? "once" : `${num(uses)} times`} in this mosaic.`;
   els.swapTileBtn.disabled = state.tiles.length < 2;
+  els.favTileBtn.hidden = !state.shapeOn;
+  els.favTileBtn.textContent = state.favourites.includes(tile) ? "Not a favourite" : "Make it a favourite";
+  els.favTileBtn.disabled = !state.favourites.includes(tile) && state.favourites.length >= MAX_FAVOURITES;
 }
 
 function pinKey() {
   const { cols, rows } = grid();
-  return [cols, rows, state.focus, mosaicSize().widthPx, mosaicSize().heightPx, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion].join("|");
+  return [cols, rows, state.focus, mosaicSize().widthPx, mosaicSize().heightPx, state.size.widthPx, state.size.heightPx, ...cropKey(), state.targetVersion, shapeSolveKey()].join("|");
 }
 
 /** Overrides as [cell, tile index], dropped (and said so) if the picture under them changed. */
@@ -1316,7 +1644,8 @@ function swapTile() {
   const search = () =>
     nextBestTile({
       tilesCount: state.tiles.length, labs, cellLabs: solved.cellLabs, cols: solved.cols, tiling: solved.tiling, assigned: solved.assigned,
-      options: SOLVER_DEFAULTS,
+      hidden: solved.hidden,
+      options: solverOptions(),
       excluded: state.tiles.flatMap((tile, t) => (tried.has(tile) ? [t] : [])),
     }, cell);
   let next = search();
@@ -1344,6 +1673,7 @@ function removeTile() {
   const tile = state.tiles[state.solved.assigned[state.cardCell]];
   els.tileCard.close();
   state.tiles.splice(state.tiles.indexOf(tile), 1);
+  state.favourites = state.favourites.filter((t) => t !== tile);
   closeIfPossible(tile.thumb);
   closeIfPossible(tileBitmaps.get(tile));
   tileBitmaps.delete(tile);
@@ -1435,7 +1765,9 @@ function dropWallFiles() {
   els.exportWrap.hidden = true;
 }
 
-const exportInputs = () => ({ ...state, detail: detailNow(), borderStyle: border().style, solvedId: state.solved?.id ?? 0 });
+const exportInputs = () => ({
+  ...state, detail: detailNow(), borderStyle: border().style, solvedId: state.solved?.id ?? 0, shapeKey: shapeFileKey(),
+});
 
 /** Take away downloads that no longer match the settings. Called after anything that might change them. */
 function invalidateOutputs() {
@@ -1517,8 +1849,9 @@ async function exportFiles(dpi = null) {
       maxCanvasPixels,
       border: border(),
       caption: state.caption,
-      blend: state.blend,
-      tint: state.tint,
+      blend: blendNow(),
+      tint: tintNow(),
+      shape: lookNow(),
       frame: state.previewCache,
       signal: controller.signal,
       onProgress,
@@ -1553,7 +1886,7 @@ async function exportWall(dpi) {
   state.exporting = controller;
   clearOutputs();
   showError(els.exportError, "");
-  const wall = dpi ? planWall({ ...state.wallChoice, turn: state.wall.turn }, state.target, dpi) : state.wall;
+  const wall = dpi ? planWall({ ...state.wallChoice, turn: state.wall.turn }, state.shapeOn ? shapeBox() : state.target, dpi) : state.wall;
   els.exportWrap.hidden = false;
   els.cancelExportBtn.hidden = false;
   refreshButtons();
@@ -1572,8 +1905,9 @@ async function exportWall(dpi) {
       crop: state.crop,
       tiles: state.tiles,
       solved: state.solved,
-      blend: state.blend,
-      tint: state.tint,
+      blend: blendNow(),
+      tint: tintNow(),
+      shape: lookNow(),
       format: els.wallFormat.value,
       bleed: els.wallBleed.checked,
       preview,
@@ -1645,7 +1979,8 @@ function offerPrintShop(files, size) {
     preview: files.find((f) => f.kind === "preview").blob,
     size,
     inner: { x: inner.x / width, y: inner.y / height, w: inner.w / width, h: inner.h / height },
-    title: caption || `Photomosaic of ${state.target.name.replace(/\.[a-z0-9]+$/i, "")}`,
+    title: caption || `Photomosaic of ${state.shapeOn ? shapeName(state.shape) : state.target.name.replace(/\.[a-z0-9]+$/i, "")}`,
+    hidden: state.solved.hidden,
     tiling: state.solved.tiling,
     assigned: state.solved.assigned.slice(),
     tiles: state.tiles.slice(),
@@ -1778,6 +2113,7 @@ function revealScene() {
     rows,
     tiling,
     assigned,
+    hidden: state.solved.hidden,
     tiles: state.tiles,
     base: finishedFrame(state.previewCache).canvas,
     finishCell: (bitmap, i, px) => detailCell(bitmap, tiling, i, px),
@@ -1815,7 +2151,9 @@ const ddmmyyyy = (ms) => {
 function settings() {
   const { preset, orientation, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail } = state;
   const custom = { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value };
-  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail };
+  const { shapeOn, shape } = state;
+  const favourites = state.favourites.map(tileKey);
+  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail, shapeOn, shape: { ...shape }, favourites };
 }
 
 /** What would be saved, in short, or "" while there is nothing settled to save. */
@@ -1846,7 +2184,7 @@ async function saveNow() {
   saving.signature = signature;
   try {
     const project = serialise({
-      target: state.target,
+      target: state.photo ?? { key: NO_PHOTO, name: "", blob: new Blob([]), faces: [] },
       tiles: state.tiles,
       solved: hasCurrentSolution() ? state.solved : null,
       pins: state.pinsKey === pinKey() ? state.pins : null,
@@ -1912,7 +2250,7 @@ function closeOffer() {
 
 async function carryOn() {
   if (isBusy()) return;
-  const own = !state.isDemo && (state.target || state.tiles.length > 0);
+  const own = !state.isDemo && (state.photo || state.tiles.length > 0);
   if (own && !window.confirm("Replace what is on screen with your saved mosaic?")) return;
   await runImport(async (signal) => {
     showPrep("Opening your saved mosaic…");
@@ -1921,7 +2259,7 @@ async function carryOn() {
       closeOffer();
       throw new Error("That saved mosaic couldn't be opened. Start a new one.");
     }
-    const photo = await decodeImage(saved.target.blob);
+    const photo = saved.target.key === NO_PHOTO ? null : await decodeImage(saved.target.blob);
     const open = async (tile) => {
       const bitmap = await createImageBitmap(tile.blob);
       try {
@@ -1937,11 +2275,14 @@ async function carryOn() {
       onDone: (done) => showPrep(`Opening photo ${num(done)} of ${num(saved.tiles.length)}`, (done / saved.tiles.length) * 100),
     });
     if (signal.aborted) {
-      photo.close();
+      photo?.close();
       for (const tile of loaded) if (tile) closeIfPossible(tile.thumb);
       signal.throwIfAborted();
     }
-    saved.target.faces ??= await detectFaces(photo.drawable, photo.width, photo.height);
+    if (photo) saved.target.faces ??= await detectFaces(photo.drawable, photo.width, photo.height);
+    // The shape's font has to be there before the mosaic can be put back.
+    const { shapeOn, shape } = saved.settings;
+    saved.font = shapeOn && shape.kind === "text" ? await loadFont(shape.font) : null;
     applySaved(saved, photo, loaded);
     closeOffer();
     showSaved("Saved on this device only.", true);
@@ -1985,7 +2326,12 @@ function applySaved(saved, photo, loaded) {
   els.captionInput.value = s.caption;
   els.fairCheck.checked = s.fair;
 
-  setTarget({
+  state.shapeOn = Boolean(s.shapeOn);
+  state.shape = { ...SHAPE_DEFAULTS, ...s.shape };
+  state.polys = state.shapeOn ? shapePolys(state.shape, saved.font) : null;
+  state.polysKey = state.shapeOn ? geometryOf(state.shape) : "";
+  fillShapeFields();
+  setTarget(photo && {
     name: saved.target.name,
     key: saved.target.key,
     blob: saved.target.blob,
@@ -1995,9 +2341,12 @@ function applySaved(saved, photo, loaded) {
     faces: saved.target.faces,
     close: photo.close,
   });
-  state.crop = s.crop;
   const intact = loaded.every(Boolean);
   state.tiles = loaded.filter(Boolean);
+  state.favourites = (s.favourites ?? []).map((key) => state.tiles.find((t) => tileKey(t) === key)).filter(Boolean);
+  syncTarget();
+  showShapeFields();
+  state.crop = s.crop;
   state.tileVersion++;
   recomputeGroups();
   state.isDemo = saved.isDemo;
@@ -2017,11 +2366,23 @@ function applySaved(saved, photo, loaded) {
   const s2 = saved.solved;
   if (intact && s2 && s2.cols === cols && s2.rows === rows) {
     stopSolve();
+    const look = lookNow();
+    const plan = look && tilePlan(look, s2.tiling);
     const usage = new Array(state.tiles.length).fill(0);
-    for (const i of s2.assigned) usage[i]++;
+    s2.assigned.forEach((t, i) => {
+      if (!plan?.hidden[i]) usage[t]++;
+    });
+    let cellLabs;
+    if (plan) {
+      const labs = new Float32Array(state.tiles.length * SIG_LENGTH);
+      state.tiles.forEach((tile, t) => labs.set(tile.lab, t * SIG_LENGTH));
+      cellLabs = shapeCellLabs(plan.inside, labs, SIG_LENGTH, showsPhoto() ? buildCellLabs(s2.tiling) : null);
+    } else {
+      cellLabs = buildCellLabs(s2.tiling);
+    }
     state.solved = {
       id: ++state.solveDoneSeq, key: currentSolveKey(), cols, rows, tiling: s2.tiling,
-      assigned: s2.assigned, usage, cellLabs: buildCellLabs(s2.tiling),
+      assigned: s2.assigned, usage, cellLabs, hidden: plan?.hidden ?? null,
     };
     state.previewCache = null;
     renderPreview();
@@ -2131,8 +2492,9 @@ function exploreScene() {
     tiles: state.tiles.slice(),
     target: state.target,
     crop: state.crop,
-    blend: state.blend,
-    tint: state.tint,
+    blend: blendNow(),
+    tint: tintNow(),
+    shape: lookNow(),
   };
 }
 
@@ -2307,6 +2669,7 @@ function wireUi() {
   });
 
   wireViewer();
+  wireShape();
   wireSaved();
   loadGiftLinks(wireReveal());
   wireGift();
@@ -2342,6 +2705,7 @@ function fillPresets() {
 if (typeof Worker === "function" && typeof createImageBitmap === "function" && typeof AbortSignal.timeout === "function") {
   fillPresets();
   wireUi();
+  showShapeFields();
   applySize();
   refreshPlaceholder();
   checkSaved();

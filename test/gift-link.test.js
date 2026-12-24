@@ -213,3 +213,18 @@ test("stripe: checkout hides the address, and only a signed webhook unlocks", as
   assert.equal(await paid(), true);
   assert.equal(verifySignature("x", undefined, secret), false);
 });
+
+test("a shape mosaic's outline is checked on upload, and junk is refused", async () => {
+  const { checkUpload } = await import("../server/src/gift-payload.js");
+  const jpeg = "data:image/jpeg;base64,AAAA";
+  const shape = { polys: [[0, 0, 0.5, 0, 0.5, 1, 0, 1]], mode: "natural", colours: ["#000000"], outside: "white", soft: "#ffffff" };
+  const manifest = {
+    cols: 2, rows: 1, tiling: null, cells: [0, 0], photos: [{ t: jpeg }], caption: "", blend: 0, tint: 0, shape,
+    page: { width: 200, height: 100, style: "none", inner: { x: 0, y: 0, w: 200, h: 100 }, caption: null },
+  };
+  const ok = checkUpload({ consent: true, manifest, still: jpeg, target: jpeg });
+  assert.deepEqual(ok.manifest.shape, shape);
+  // The blank right half uses no photo.
+  assert.deepEqual(ok.manifest.uses, [1]);
+  assert.throws(() => checkUpload({ consent: true, manifest: { ...manifest, shape: { ...shape, soft: "</script>" } }, still: jpeg, target: jpeg }), /couldn't be read/);
+});

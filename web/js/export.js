@@ -6,6 +6,7 @@ import { cellEdges } from "./print-size.js";
 import { tilesIn } from "./tiling.js";
 import { setJpegDpi } from "./jpeg-dpi.js";
 import { drawCaption, pageLayout } from "./layout.js";
+import { paintShape } from "./shape-paint.js";
 
 const DECODED_MAX = 320;
 const BLEND_LEVELS = [0.35, 0.44, 0.52, 0.6];
@@ -82,7 +83,7 @@ async function scaledJpeg(source, sx, sy, sw, sh, w, h, quality) {
   return { blob, dims };
 }
 
-async function blendStrip(frame, tint, step) {
+async function blendStrip(frame, tint, look, step) {
   const panelW = 500;
   const panelH = Math.round((panelW * frame.H) / frame.W);
   const strip = makeCanvas(panelW * BLEND_LEVELS.length, panelH);
@@ -91,6 +92,7 @@ async function blendStrip(frame, tint, step) {
     await step("Building the blend comparison…", 90 + i * 2);
     const out = new Uint8ClampedArray(frame.baseClean.data);
     finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.tiling, frame.unitPx, BLEND_LEVELS[i], tint);
+    if (look) paintShape(out, look, 0, 0, frame.W, frame.H, frame.W, frame.H);
     const panel = makeCanvas(frame.W, frame.H);
     panel.getContext("2d").putImageData(new ImageData(out, frame.W, frame.H), 0, 0);
     ctx.drawImage(panel, i * panelW, 0, panelW, panelH);
@@ -107,7 +109,7 @@ async function blendStrip(frame, tint, step) {
  *
  * @returns {Promise<{kind:string,blob:Blob,filename:string,label:string}[]>}
  */
-export async function renderOutputs({ target, crop, tiles, solved, size, border, caption, blend, tint, frame, maxCanvasPixels, signal, onProgress }) {
+export async function renderOutputs({ target, crop, tiles, solved, size, border, caption, blend, tint, frame, shape = null, maxCanvasPixels, signal, onProgress }) {
   const step = async (text, pct) => {
     onProgress(text, pct);
     await yieldToBrowser();
@@ -156,6 +158,7 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
         const tData = tctx.getImageData(x, dy, w, tall);
         const mData = mctx.getImageData(x, dy, w, tall);
         finishCellData(tData.data, mData.data, w * tall, blend, tint);
+        if (shape) paintShape(mData.data, shape, x, y + dy, w, tall, W, H);
         mctx.putImageData(mData, x, dy);
       }
       full.ctx.drawImage(tileRow, left, top + y);
@@ -179,13 +182,22 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
     results.push({ kind: "preview", blob: preview.blob, filename: "preview_web.jpg", label: `Small copy for sharing · ${preview.dims}` });
 
     const side = Math.min(W, H, Math.round((W / cols) * 8));
-    const closeup = await scaledJpeg(full.canvas, left + Math.floor((W - side) / 2), top + Math.floor((H - side) * 0.35), side, side, side, side, 0.95);
+    // The middle of a shape may be blank, so look at its edge: the point furthest up and left.
+    let near = [left + Math.floor((W - side) / 2), top + Math.floor((H - side) * 0.35)];
+    if (shape) {
+      const points = shape.polys.flatMap((p) => Array.from({ length: p.length / 2 }, (_, i) => [p[i * 2], p[i * 2 + 1]]));
+      const [px, py] = points.reduce((a, b) => (b[0] + b[1] < a[0] + a[1] ? b : a));
+      const keep = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
+      near = [left + keep(px * W - side * 0.25, W - side), top + keep(py * H - side * 0.25, H - side)];
+    }
+    const closeup = await scaledJpeg(full.canvas, ...near, side, side, side, side, 0.95);
     results.push({ kind: "closeup", blob: closeup.blob, filename: "closeup_1to1.jpg", label: `Close-up at full size · ${closeup.dims}` });
 
-    if (frame) {
+    // Comparing photo blends means nothing where there is no main photo.
+    if (frame && (!shape || blend > 0)) {
       results.push({
         kind: "strip",
-        blob: await blendStrip(frame, tint, step),
+        blob: await blendStrip(frame, tint, shape, step),
         filename: "blend_comparison_35_44_52_60.jpg",
         label: "Photo blend compared · 35%, 44%, 52%, 60%",
       });
