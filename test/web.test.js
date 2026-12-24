@@ -182,6 +182,11 @@ test("browser client and real server together: list pages, download, dedupe ids"
 
     const page = await fetch(`${origin}/`);
     assert.match(await page.text(), /<title>Mosaic/);
+    for (const name of ["newsreader", "newsreader-italic", "spline-sans-mono"]) {
+      const font = await fetch(`${origin}/fonts/${name}.woff2`);
+      assert.equal(font.status, 200, name);
+      assert.equal(font.headers.get("content-type"), "font/woff2");
+    }
     for (const path of ["/../package.json", "/%2e%2e/package.json", "/..%2fpackage.json", "/.git/config", "/nope.html"]) {
       assert.equal((await fetch(origin + path)).status, 404, path);
     }
