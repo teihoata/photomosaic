@@ -97,7 +97,7 @@
         <div id="sourceBox" class="dropzone" tabindex="0" role="button" aria-label="Choose photos, or drop photos, folders or ZIP files">
           <div class="dz-copy">
             <strong>Drop photos, folders or ZIP files here</strong>
-            <span>These stay on your device</span>
+            <span id="stayNote">These stay on your device</span>
           </div>
         </div>
         <input type="file" id="sourceInput" accept="image/*,.heic,.heif,.zip,application/zip" multiple hidden>
@@ -277,6 +277,7 @@
           <button type="button" id="revealBtn" class="big" disabled>Make a reveal clip</button>
           <button type="button" id="wallBtn" class="big" disabled>See it framed on a wall</button>
           <button type="button" id="exploreBtn" class="big" disabled>Make an explorable file</button>
+          <button type="button" id="giftBtn" class="big" disabled>Make it a gift</button>
         </div>
         <p id="exportHint" class="hint"></p>
         <p id="revealOff" class="hint" hidden>This browser can't record video, so reveal clips aren't offered here.</p>
@@ -314,11 +315,12 @@
     <table class="spec">
       <caption class="sr">What happens to your photos</caption>
       <tbody>
-        <tr><th scope="row">Photos from your device</th><td>They never leave it. Your main photo, files, folders and ZIPs are read and processed in this browser tab.</td></tr>
+        <tr><th scope="row">Photos from your device</th><td id="privacyDevice">They never leave it. Your main photo, files, folders and ZIPs are read and processed in this browser tab.</td></tr>
         <tr><th scope="row">Google Photos links</th><td>The link goes to this site's small relay, which asks Google for the album and passes small copies of its photos to your browser. The relay doesn't save or log the link or the photos. Google sees requests from the relay, not from you.</td></tr>
         <tr><th scope="row">Who can open a shared link</th><td>Anyone who has it. You can turn off link sharing in Google Photos as soon as your photos have loaded here.</td></tr>
         <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code.</td></tr>
         <tr><th scope="row">Explorable file</th><td>It is made on your device and holds copies of the photos in your mosaic. Anyone you give it to can see them. It asks nothing of the internet when opened.</td></tr>
+        <tr><th scope="row">Gift file</th><td>It is made on your device and holds copies of the photos in your mosaic, your message, names and captions. Anyone you give it to can see them. It lasts as long as the file is kept, and asks nothing of the internet when opened.</td></tr>
         <tr><th scope="row">Saved work</th><td>Your latest mosaic is saved in this browser, on this device only, so you can carry on later: the main photo, small copies of the tile photos, the album link and your settings. <b>Forget this mosaic</b> deletes it. On a shared computer, use it before you leave.</td></tr>
       </tbody>
     </table>
@@ -385,6 +387,60 @@
           <button type="button" id="exploreAgainBtn" class="ghost">Make another</button>
         </div>
         <p class="sub">It opens in a web browser. Some phone file and email previews, iPhone's among them, may only show the still picture.</p>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="giftDialog" class="tile-card reveal gift" aria-labelledby="gift-h">
+    <div class="tile-card-body">
+      <div class="reveal-head">
+        <h2 id="gift-h">Make it a gift</h2>
+        <button type="button" id="giftCloseBtn" class="small ghost">Close</button>
+      </div>
+      <p class="sub">A wrapped present with your message, your favourite moments, then the photos flying together into the picture.</p>
+      <p id="giftError" class="error" role="alert" hidden></p>
+      <div id="giftSetup">
+        <label for="giftTo">Their name</label>
+        <input type="text" id="giftTo" maxlength="60" autocomplete="off">
+        <label for="giftFrom">Your name</label>
+        <input type="text" id="giftFrom" maxlength="60" autocomplete="off">
+        <label for="giftMessage">Your message</label>
+        <textarea id="giftMessage" maxlength="600" rows="3"></textarea>
+        <fieldset class="choice">
+          <legend>Pick your photos (optional)</legend>
+          <div class="segments two">
+            <label for="giftPick-moments"><input type="radio" name="giftPick" id="giftPick-moments" checked><span>Favourite moments</span></label>
+            <label for="giftPick-start"><input type="radio" name="giftPick" id="giftPick-start"><span>Reveal starts on</span></label>
+          </div>
+        </fieldset>
+        <p id="giftPickNote" class="sub" role="status"></p>
+        <div id="giftGrid" class="gift-grid"></div>
+        <button type="button" id="giftMore" class="linkbtn" hidden>Show more photos</button>
+        <ol id="giftPins" class="gift-pins"></ol>
+        <p class="warning"><b>The present contains your family's photos.</b> Anyone who is given it can see them all. The file is made on this device and nothing is uploaded.</p>
+        <div class="btns"><button type="button" id="giftMakeBtn" class="primary">Wrap the present</button></div>
+      </div>
+      <div id="giftWork" class="progress-wrap" hidden>
+        <div class="progress-row"><span id="giftStatus" role="status"></span><button type="button" id="giftCancelBtn" class="linkbtn">Cancel</button></div>
+        <progress id="giftProgress" max="100" value="0" aria-labelledby="giftStatus"></progress>
+      </div>
+      <div id="giftDone" hidden>
+        <h3>Send the file</h3>
+        <p id="giftMeta" class="sub"></p>
+        <div class="btns">
+          <a id="giftDownload" class="download primary">Download</a>
+          <button type="button" id="giftShare" hidden>Share…</button>
+          <a id="giftTry" class="download" target="_blank" rel="noopener">Try it here</a>
+          <button type="button" id="giftAgainBtn" class="ghost">Change it</button>
+        </div>
+        <div id="giftLinkSlot"></div>
+        <section class="print-shop" aria-labelledby="giftCard-h">
+          <h3 id="giftCard-h">A card to wrap with it</h3>
+          <p class="sub">An A6 sheet that folds in half. To add a QR code, paste the web address where the present can be opened.</p>
+          <label for="giftAddress">Web address (optional)</label>
+          <input type="text" id="giftAddress" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…">
+          <div class="btns"><button type="button" id="giftCardBtn">Make the gift card</button></div>
+          <div id="giftCardLinks" class="downloads"></div>
+        </section>
       </div>
     </div>
   </dialog>

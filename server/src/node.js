@@ -9,6 +9,13 @@
  *   ALLOWED_ORIGINS   comma-separated sites on other origins that may call the API
  *   CLIENT_IP_HEADER  header holding the visitor's address, e.g. cf-connecting-ip.
  *                     Set it only when a proxy you control always overwrites it.
+ *   GIFT_LINKS        "on" to store presents behind private links (default off)
+ *   GIFT_DIR          where they are kept, default ./gift-data
+ *   GIFT_MAX_TOTAL_MB most space they may use, default 2000
+ *   GIFT_PAYMENTS     "pretend" or "stripe" for the supporter unlock (default off;
+ *                     needs GIFT_LINKS=on)
+ *   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET   for "stripe"
+ *   PUBLIC_URL        this site's address, for Stripe's return link
  */
 import http from "node:http";
 import fs from "node:fs";
@@ -65,7 +72,8 @@ async function serveStatic(root, req, res) {
   else await pipeline(fs.createReadStream(file), res);
 }
 
-export function createServer({ staticDir = "", allowedOrigins = [], clientIpHeader = "", limits = DEFAULT_LIMITS, fetchImpl, log } = {}) {
+/** @param {object} options gifts: a createGiftService(), or null while links are off */
+export function createServer({ staticDir = "", allowedOrigins = [], clientIpHeader = "", limits = DEFAULT_LIMITS, fetchImpl, log, gifts = null } = {}) {
   const root = staticDir ? path.resolve(staticDir) : "";
   const handle = createHandler({
     allowedOrigins,
@@ -80,6 +88,13 @@ export function createServer({ staticDir = "", allowedOrigins = [], clientIpHead
 
   return http.createServer(async (req, res) => {
     try {
+      const client = String((ipHeader && req.headers[ipHeader]) || req.socket.remoteAddress || "unknown");
+      if (req.url === "/api/config" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify(gifts ? gifts.config() : {}));
+        return;
+      }
+      if (gifts && (await gifts.handle(req, res, client))) return;
       if (!req.url.startsWith("/api/")) {
         if (root) await serveStatic(root, req, res);
         else res.writeHead(404).end();
@@ -94,8 +109,7 @@ export function createServer({ staticDir = "", allowedOrigins = [], clientIpHead
         headers,
         signal: abort.signal,
       });
-      const client = (ipHeader && req.headers[ipHeader]) || req.socket.remoteAddress || "unknown";
-      const response = await handle(request, String(client));
+      const response = await handle(request, client);
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) await pipeline(Readable.fromWeb(response.body), res);
       else res.end();
@@ -107,15 +121,36 @@ export function createServer({ staticDir = "", allowedOrigins = [], clientIpHead
   });
 }
 
+/** The gift code is loaded only when links are switched on. */
+export async function giftsFromEnv(env, { log } = {}) {
+  if (env.GIFT_LINKS !== "on") return null;
+  const { createGiftService } = await import("./gifts.js");
+  const gifts = createGiftService({
+    dir: env.GIFT_DIR || "gift-data",
+    allowedOrigins: parseOrigins(env.ALLOWED_ORIGINS),
+    publicUrl: env.PUBLIC_URL,
+    maxTotalBytes: Number(env.GIFT_MAX_TOTAL_MB || 2000) * 1024 * 1024,
+    payments: { mode: env.GIFT_PAYMENTS, secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET },
+    log,
+  });
+  await gifts.sweep();
+  setInterval(() => gifts.sweep().catch(() => log?.({ level: "error", code: "sweep_failed" })), 3600000).unref();
+  return gifts;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8787);
+  const log = (line) => console.log(JSON.stringify(line));
+  const gifts = await giftsFromEnv(process.env, { log });
   const server = createServer({
+    gifts,
     staticDir: process.env.STATIC_DIR,
     allowedOrigins: parseOrigins(process.env.ALLOWED_ORIGINS),
     clientIpHeader: process.env.CLIENT_IP_HEADER,
-    log: (line) => console.log(JSON.stringify(line)),
+    log,
   });
-  server.requestTimeout = 30000;
+  // A present can be tens of MB from a phone on a slow connection.
+  server.requestTimeout = gifts ? 600000 : 30000;
   server.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Mosaic listening on port ${port}`));
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {

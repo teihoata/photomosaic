@@ -31,6 +31,7 @@ import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 import { BUDGET, createProjectStore, serialise } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
 import { createExploreDialog } from "./explore-ui.js";
+import { createGiftDialog } from "./gift-ui.js";
 import { exploreTitle } from "./explore-pack.js";
 import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
 import { FRAME_COLOURS, SCALE_GUIDES, drawWall, drawWallPiece } from "./wall.js";
@@ -256,6 +257,7 @@ function refreshButtons() {
   els.revealBtn.disabled = els.exportBtn.disabled;
   els.wallBtn.disabled = els.exportBtn.disabled;
   els.exploreBtn.disabled = els.exportBtn.disabled;
+  els.giftBtn.disabled = els.exportBtn.disabled;
   els.exportBtn.textContent = state.wallOn ? "Make my wall piece" : "Make my mosaic";
   els.wallBtn.textContent = state.wallOn ? "See it on a wall" : "See it framed on a wall";
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
@@ -1790,6 +1792,7 @@ function wireReveal() {
     if (isBusy() || !hasCurrentSolution()) return;
     reveal.open();
   });
+  return reveal;
 }
 
 // --- Saved work ------------------------------------------------------------
@@ -2141,6 +2144,35 @@ function wireExplore() {
   });
 }
 
+// --- Gift ------------------------------------------------------------------
+/** Set only when this site's server offers private links (and perhaps extras). */
+let giftLinks = null;
+
+async function loadGiftLinks(reveal) {
+  try {
+    const res = await fetch("api/config", { headers: { accept: "application/json" } });
+    const config = res.ok ? await res.json() : null;
+    if (!config?.giftLinks) return;
+    const { createGiftLinks } = await import("./gift-link.js");
+    giftLinks = createGiftLinks(config, {
+      openBigReveal: () => {
+        els.giftDialog.close();
+        if (!isBusy() && hasCurrentSolution()) reveal.open({ scale: 2 });
+      },
+    });
+  } catch {
+    /* A plain static site: there are no links to offer. */
+  }
+}
+
+function wireGift() {
+  const gift = createGiftDialog(els, exploreScene, () => giftLinks);
+  els.giftBtn.addEventListener("click", () => {
+    if (isBusy() || !hasCurrentSolution()) return;
+    gift.open();
+  });
+}
+
 function wireUi() {
   wirePicker([els.targetBox], els.targetInput);
   wireFiles(els.targetInput, (items) => setTargetFile(items[0].file));
@@ -2276,7 +2308,8 @@ function wireUi() {
 
   wireViewer();
   wireSaved();
-  wireReveal();
+  loadGiftLinks(wireReveal());
+  wireGift();
   wireWall();
   wireExplore();
   els.pdfBtn.addEventListener("click", makePdfs);
