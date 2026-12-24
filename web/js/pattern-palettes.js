@@ -8,7 +8,7 @@
 const COLOURS = `
 Chalk white|#f7f6f1|sbdx
 Oat milk|#eae0cb|sbdx
-Pale mist|#d9dde0|bdx
+Pale mist|#d9dde0|sbdx
 Pebble grey|#b9bcbd|sbdx
 Rain grey|#969a9d|sbdx
 Slate grey|#6f757a|sbdx
@@ -58,7 +58,7 @@ Lilac|#c9c0e6|sbdx
 Bluebell|#8b8bd0|bdx
 Indigo|#3f3d86|sbdx
 Midnight|#1c2446|sbdx
-Ice blue|#c2e2f3|bdx
+Ice blue|#c2e2f3|sbdx
 Clear sky|#97c8e8|sbdx
 Harbour|#5399d0|sbdx
 Cobalt|#2467b8|sbdx
