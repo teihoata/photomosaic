@@ -24,6 +24,16 @@ Before you export you can:
 - **Add a border and caption:** a white border, with an optional line of words under the mosaic.
 - **Make a reveal clip:** a 6 to 8 second video that starts on a handful of tiles and pulls back to the whole mosaic, in portrait, square or story shape. It is recorded on your device (MP4 where the browser can, otherwise WebM).
 
+### For a printer or photo lab
+
+After **Make my mosaic**, choose **Print-shop PDF** to get:
+
+- **The print file:** one page with the full-resolution JPEG at the exact print size, with the title in the file's details. Tick **3 mm bleed and crop marks** for a print shop that trims; the bleed mirrors the picture's edge, so nothing inside the cut line is stretched or lost. Leave it off for a photo lab. (TrimBox and BleedBox are set either way.)
+- **A print guide:** one A4 page with the size in cm and inches, DPI, the frame it fits, a paper suggestion and an ordering checklist.
+- **A photo key** (optional): maps with grid references (A1, B7…) and a list of every photo, how often it was used and where.
+
+Screen sizes and custom pixel sizes have no paper size, so they are worked out at 300 DPI. **See it framed on a wall** shows the mosaic to scale above a sideboard, with a choice of frame colour and mat. The PDF is written in plain JavaScript (`web/js/pdf.js`); the JPEG is referenced rather than copied, so it suits a phone's memory. It is not a PDF/X file: colour is sRGB with no embedded profile.
+
 Your work is saved in the browser as you go (one mosaic per browser, on that device only, at most 150 MB of photos, the oldest unused left out first). After a reload, **Carry on** brings it back without loading the album again; **Forget this mosaic** deletes it.
 
 Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.

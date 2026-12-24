@@ -290,8 +290,11 @@ export async function keyPdf({ preview, inner, tiles, tiling, assigned, title, d
       const label = String(numberAt[i]);
       const fontSize = Math.min(7, (s * cw - 2) / Math.max(1, textWidth(label, 1, true)));
       const lw = textWidth(label, fontSize, true) + 2;
-      page.fill(1).rect(x + 0.5, y + 0.5, lw, fontSize + 0.5);
-      page.text(label, x + 1.5, y + 1.5, fontSize, { bold: true });
+      // A tile cut by the edge of the map still shows its number.
+      const lx = Math.max(x, box.x);
+      const ly = Math.max(y, box.y);
+      page.fill(1).rect(lx + 0.5, ly + 0.5, lw, fontSize + 0.5);
+      page.text(label, lx + 1.5, ly + 1.5, fontSize, { bold: true });
     }
     page.restore();
     gridLabels(page, box, m);
