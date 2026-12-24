@@ -228,3 +228,49 @@ test("a shape mosaic's outline is checked on upload, and junk is refused", async
   assert.deepEqual(ok.manifest.uses, [1]);
   assert.throws(() => checkUpload({ consent: true, manifest: { ...manifest, shape: { ...shape, soft: "</script>" } }, still: jpeg, target: jpeg }), /couldn't be read/);
 });
+
+/** An upload of a shape mosaic on an even grid. */
+function shapeUpload(shape, cols, rows) {
+  const jpeg = "data:image/jpeg;base64,AAAA";
+  const manifest = {
+    cols, rows, tiling: null, cells: new Array(cols * rows).fill(0), photos: [{ t: jpeg }], caption: "", blend: 0, tint: 0, shape,
+    page: { width: 200, height: 100, style: "none", inner: { x: 0, y: 0, w: 200, h: 100 }, caption: null },
+  };
+  return { consent: true, manifest, still: jpeg, target: jpeg };
+}
+
+test("an outline built to stall the server is refused quickly", async () => {
+  const { checkUpload } = await import("../server/src/gift-payload.js");
+  // Every edge crosses every row.
+  for (const numbers of [60000, 30000, 20000]) {
+    const polys = [Array.from({ length: numbers }, (_, i) => (i % 2 ? (i >> 1) % 2 : ((i * 7919) % 10007) / 10007))];
+    const shape = { polys, mode: "natural", colours: ["#000000"], outside: "white", soft: "#ffffff" };
+    for (const [cols, rows] of [[40, 40], [100, 100], [400, 30]]) {
+      const body = shapeUpload(shape, cols, rows);
+      const began = performance.now();
+      assert.throws(() => checkUpload(body), /couldn't be read/);
+      assert.ok(performance.now() - began < 500, `${numbers} on ${cols} x ${rows}`);
+    }
+  }
+});
+
+test("the busiest shapes the studio draws still upload", async () => {
+  const { checkUpload } = await import("../server/src/gift-payload.js");
+  const { FONTS, SHAPE_DEFAULTS, boundsOf, figurePolys, loadFont, makeLook, textPolys } = await import("../web/js/shape.js");
+  const outlines = [["nz", figurePolys("nz")]];
+  for (const { id } of FONTS) {
+    const font = await loadFont(id);
+    const size = (c) => textPolys(font, c).reduce((n, p) => n + p.length, 0);
+    const busiest = Object.keys(font.glyphs).filter((c) => c.trim()).reduce((a, b) => (size(b) > size(a) ? b : a));
+    outlines.push([`${id} one line`, textPolys(font, busiest.repeat(14))]);
+    outlines.push([`${id} two lines`, textPolys(font, `${busiest.repeat(7)} ${busiest.repeat(6)}`)]);
+  }
+  for (const [name, polys] of outlines) {
+    const box = boundsOf(polys);
+    // Its own shape, and frames far taller and wider than it.
+    for (const aspect of [box.w / box.h, 0.1, 10]) {
+      const shape = makeLook(SHAPE_DEFAULTS, polys, aspect);
+      assert.doesNotThrow(() => checkUpload(shapeUpload(shape, 100, 120)), `${name} at ${aspect}`);
+    }
+  }
+});
