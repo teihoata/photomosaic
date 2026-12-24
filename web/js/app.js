@@ -235,10 +235,25 @@ async function updateShape() {
   }
   syncTarget();
   applySize();
+  drawPeek();
   // The outlines are already new here, so compare with what was matched, not with a moment ago.
   const key = currentSolveKey();
   if (state.solved?.key !== key && !(state.solveActive && state.solvingKey === key)) scheduleSolve();
   showOutline();
+}
+
+/** On a narrow screen the preview is further down, so the shape also shows beside the choices. */
+function drawPeek() {
+  if (!state.shapeOn || !state.polys) return;
+  const canvas = els.shapePeek;
+  const { width: W, height: H } = canvas;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#7a685e";
+  ctx.fillRect(0, 0, W, H);
+  const image = ctx.getImageData(0, 0, W, H);
+  paintShape(image.data, makeLook(state.shape, state.polys, W / H), 0, 0, W, H, W, H);
+  ctx.putImageData(image, 0, 0);
+  canvas.setAttribute("aria-label", `Your shape: ${shapeName(state.shape)}`);
 }
 
 /** With nothing matched yet, the preview shows the shape itself. */
@@ -285,6 +300,7 @@ function showShapeFields() {
 /** A choice that only changes how it is painted: no new matching. */
 function repaint() {
   showShapeFields();
+  drawPeek();
   invalidateOutputs();
   dropZoomCaches();
   if (hasCurrentSolution()) renderPreview();
