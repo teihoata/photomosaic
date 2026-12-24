@@ -77,8 +77,8 @@ export function drawWall(canvas, picture, { widthCm, heightCm, colour = "black",
 
 // --- A wall piece ------------------------------------------------------------
 export const SCALE_GUIDES = Object.freeze({
-  sofa: { label: "Sofa (220 cm wide)", w: 220, h: 85 },
-  person: { label: "Person (170 cm tall)", w: 46, h: 170 },
+  sofa: { label: "Sofa, 220 cm", w: 220, h: 85 },
+  person: { label: "Person, 170 cm", w: 46, h: 170 },
 });
 const MARGIN_CM = 40; // room around the piece for its measurements
 

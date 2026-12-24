@@ -1602,7 +1602,8 @@ async function exportWall(dpi) {
       // No canvas here is near a phone's limit, so a failure means the device ran short of memory.
       const largest = wall.panels.reduce((a, b) => (b.widthPx * b.heightPx > a.widthPx * a.heightPx ? b : a));
       const fits = fitDpi({ ...largest, dpi: wall.dpi, label: "", filename: "" }, PHONE_CANVAS_PIXELS);
-      if (fits && fits < wall.dpi) offerDpi(fits);
+      const lower = fits < wall.dpi ? fits : [200, 150, 100].find((n) => n < wall.dpi);
+      if (lower) offerDpi(lower);
       else showError(els.exportError, `${messageOf(err)} Try fewer or smaller panels, close other tabs, or use a computer.`);
     }
   } finally {

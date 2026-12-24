@@ -35,6 +35,30 @@ After **Make my mosaic**, choose **Print-shop PDF** to get:
 
 Screen sizes and custom pixel sizes have no paper size, so they are worked out at 300 DPI. **See it framed on a wall** shows the mosaic to scale above a sideboard, with a choice of frame colour and mat. The PDF is written in plain JavaScript (`web/js/pdf.js`); the JPEG is referenced rather than copied, so it suits a phone's memory. It is not a PDF/X file: colour is sRGB with no embedded profile.
 
+### Wall pieces: one picture across several frames
+
+Under **What to make**, choose **Wall piece** for a mosaic far bigger than one frame.
+
+- **Panels:** 2 (side by side or stacked), 3 in a row, 4 (2 × 2), 6 (3 × 2 or 2 × 3), 9 (3 × 3), or a triptych, whose side panels are one frame size smaller than its middle one.
+- **Frames:** A4, A3, 30 × 40, 40 × 50 or 50 × 70 cm, portrait or landscape. **Automatic** turns them whichever way crops your photo least.
+- **Gaps:** set the gap between frames and the width of the frame's own edge, in cm. The mosaic is made for the whole wall and the strips behind the gaps and edges aren't printed, so lines run straight across the frames. The preview covers those strips; use **Show original** to move a face clear of them.
+- **See it on a wall:** the panels to scale with a sofa or a person, and the overall size.
+- **How many photos:** it counts the tiles that will show and says how many photos to aim for (one for every 10 tiles, 200 at least). It warns when yours would repeat more than that.
+- **Download:** one ZIP with a print file per panel (`panel-5_row-2_col-2_print.pdf`, JPEG, or both, with 3 mm bleed and crop marks if you want them) and `hanging-guide.pdf`: one A4 page with the numbered layout, spacing, total size, where each frame goes and a paper template tip. Each file can also be saved on its own. No photo names go in any of them.
+
+Borders, captions and the photo key are for single prints only. The reveal clip and explorable file show the whole picture, without the gaps.
+
+**Limits.** Panels are made one at a time at 300 DPI. No canvas holds a whole panel: tiles are drawn a band at a time and `web/js/jpeg-encoder.js` writes the JPEG in a worker, so a phone's canvas limit doesn't apply. What does count is the size of the finished files, which stay in memory or the browser's temporary storage until you leave the page, and time:
+
+| Largest wall: 9 panels of 50 × 70 cm (163 × 223 cm, 439 megapixels) | Measured in desktop Chrome at a phone-sized window |
+| --- | --- |
+| Time to make all 9 | 45 to 90 seconds |
+| Longest the page was busy at once | 0.1 s (0.3 s in an earlier run) |
+| Largest canvas used | 2.4 megapixels (an iPhone allows 16.7) |
+| ZIP | 45 to 70 MB with drawn test pictures; real photos have more detail, so allow up to about 150 MB |
+
+A real phone is slower, and has not been timed. Keep the page open and the screen on. If the device runs short of memory, the app offers the same wall at a lower DPI, or choose smaller or fewer panels. A ZIP can't be over 4 GB; the largest wall is far below that.
+
 Your work is saved in the browser as you go (one mosaic per browser, on that device only, at most 150 MB of photos, the oldest unused left out first). After a reload, **Carry on** brings it back without loading the album again; **Forget this mosaic** deletes it.
 
 Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.
@@ -209,6 +233,18 @@ npm run build -- --face-boost 0.24 --faces "0.5,0.4,0.14,0.13,1"
 # Balance groups from subfolders (e.g. source folders under photos/)
 npm run build -- --group-caps "source_a=0.18,source_b=0.10" --group-alias "source_a_google=source_a"
 ```
+
+### Wall pieces
+
+```bash
+# Nine 50 x 70 cm frames, 2 cm apart, for frames with a 1.5 cm edge
+npm run build -- --wall 3x3 --panel 50x70 --gap 2 --frame-edge 1.5
+
+# A triptych with bleed and crop marks, as PDFs and JPEGs
+npm run build -- --wall triptych --panel 40x50 --bleed --format both
+```
+
+`--wall` takes `2x1`, `1x2`, `3x1`, `triptych`, `2x2`, `3x2`, `2x3` or `3x3` (across x down), `--panel` takes `a4`, `a3`, `30x40`, `40x50` or `50x70`, `--turn` takes `auto`, `portrait` or `landscape`, and `--format` takes `pdf`, `jpeg` or `both`. The tile count suits the wall unless you give `--cols` (tiles across the whole wall). The ZIP, the same files loose, and `wall_preview.jpg` go to `output/`. The largest wall took about a minute and 1.7 GB of memory. `--png` and the size options apply to single prints only.
 
 Useful options: `--min-dist`, `--usage-weight`, `--max-reuse`, `--priority-groups`, `--tile-tint`, `--seed`, `--no-fair`, `--fair-reuse`, `--width-cm`, `--height-cm`, `--dpi`.
 
