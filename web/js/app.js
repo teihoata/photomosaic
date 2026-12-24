@@ -31,6 +31,7 @@ import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 import { BUDGET, createProjectStore, serialise } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
 import { createExploreDialog } from "./explore-ui.js";
+import { exploreTitle } from "./explore-pack.js";
 import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
 import { FRAME_COLOURS, drawWall } from "./wall.js";
 
@@ -1925,7 +1926,7 @@ function wireRange(input, key, onChange) {
 function exploreScene() {
   const caption = state.borderStyle === "caption" ? state.caption.trim() : "";
   return {
-    title: caption || `Photomosaic of ${state.target.name.replace(/\.[a-z0-9]+$/i, "")}`,
+    title: exploreTitle(caption),
     caption,
     page: layout(),
     tiling: state.solved.tiling,

@@ -15,6 +15,12 @@ export const QUALITIES = Object.freeze([
 export const MAX_FILE_BYTES = 24 * 1024 * 1024;
 export const MIN_SIDE = 48;
 
+/**
+ * The name shown in the file. It takes only the caption, never a file name:
+ * photo names stay out of a file that gets passed around.
+ */
+export const exploreTitle = (caption) => String(caption ?? "").trim() || "Our family mosaic";
+
 /** Data URIs are base64: four characters for every three bytes. */
 export const base64Bytes = (bytes) => Math.ceil(bytes / 3) * 4;
 

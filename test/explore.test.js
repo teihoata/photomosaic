@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   CSP, EXPLORE_MODULES, MAX_FILE_BYTES, MIN_SIDE, QUALITIES, base64Bytes, buildHtml, buildManifest, bundleModules,
-  dedupeAssigned, estimateBytes, fitQuality,
+  dedupeAssigned, estimateBytes, exploreTitle, fitQuality,
 } from "../web/js/explore-pack.js";
 import { chooseGoal, hintCircle, tilesShowing, warmth } from "../web/js/explore-game.js";
 import { evenTiling, unpackTiling } from "../web/js/tiling.js";
@@ -98,4 +98,16 @@ test("the game asks for a new photo each time, hints around it and says how clos
   }
   assert.ok(hintCircle(aim, 2, 1).r < hintCircle(aim, 1, 1).r);
   assert.deepEqual([0.01, 0.1, 0.3, 0.9].map(warmth), ["Very close!", "Warm.", "Getting cooler.", "Cold."]);
+});
+
+test("the main photo's file name can't reach the file", () => {
+  assert.equal(exploreTitle(""), "Our family mosaic");
+  assert.equal(exploreTitle("  "), "Our family mosaic");
+  assert.equal(exploreTitle(" For Nana "), "For Nana");
+  // The studio must take the title from that function, with nothing of the photo's name.
+  const scene = source("app.js").match(/function exploreScene\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(scene, /title: exploreTitle\(caption\),/);
+  assert.ok(!/\.name\b/.test(scene), "no file name goes into the scene");
+  const manifest = sample({ title: exploreTitle(""), caption: "" });
+  assert.match(buildHtml({ manifest, still: jpeg, target: jpeg, script: "" }), /<title>Our family mosaic<\/title>/);
 });
