@@ -136,8 +136,9 @@ const STYLE = `
 [hidden]{display:none !important}
 html,body{margin:0;background:#141414;color:#f6f1e7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 h1,h2{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-weight:400;margin:0}
-button{font:inherit;font-size:.95rem;min-height:2.75rem;min-width:2.75rem;padding:.4rem .9rem;border:1px solid #6b655a;background:#1d1b18;color:#f6f1e7;cursor:pointer}
+button{white-space:nowrap;font:inherit;font-size:.95rem;min-height:2.75rem;min-width:2.75rem;padding:.4rem .9rem;border:1px solid #6b655a;background:#1d1b18;color:#f6f1e7;cursor:pointer}
 button.primary{background:#a8441f;border-color:#a8441f;color:#fff}
+button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:2px solid #f0a283;outline-offset:2px}
 #still{display:block;max-width:100%;height:auto;margin:0 auto}
 .note{padding:.75rem 1rem;margin:0;text-align:center;font-size:.9rem;color:#cfc6b4}
