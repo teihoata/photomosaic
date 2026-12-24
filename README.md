@@ -18,6 +18,7 @@ Open **https://mosaic.marcusball.nz/** and follow three steps:
 
 Before you export you can:
 
+- **Choose the detail:** **Balanced** (the default) puts smaller tiles on faces and strong shapes and larger ones in plain areas, **Faces first** goes further, and **Even** keeps every tile the same size.
 - **Look closer:** zoom the preview and tap a tile to see its photo, drop that photo, or use a different one in that spot.
 - **Place your main photo:** choose **Show original**, then drag and zoom it inside the print frame.
 - **Add a border and caption:** a white border, with an optional line of words under the mosaic.
@@ -28,6 +29,15 @@ Your work is saved in the browser as you go (one mosaic per browser, on that dev
 Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and desktop wallpapers; or your own size in cm, inches or pixels. Print sizes turn to match your main photo.
 
 The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make: iPhones stop at about 16.7 million pixels, which 40 × 50 cm, 16 × 20 in and A3 at 300 DPI exceed. When that happens the app offers the same print at a lower DPI (230 for 40 × 50 cm) in one tap.
+
+### How the matching works
+
+- **Finding what matters** (`web/js/detail-map.js`): the browser's own `FaceDetector` where there is one; everywhere else, patches of skin colour with a face's outline and detail inside, plus strong shapes. It all runs on your device.
+- **Mixed tile sizes** (`web/js/tiling.js`): half-size, usual and double-size tiles share one grid, so they always meet exactly. Tiles never go under 2.5 mm in print, or so large that the stored photos look soft; when that rules out small tiles, every tile stays the same size.
+- **Matching** (`web/js/match.js`): each tile is compared as a 4 × 4 grid of CIELAB colours, so light, shade and edges line up. Faces choose their photos first, then photos trade places wherever that looks better or moves copies apart. With a small library, small tiles do repeat photos more often: 200 or more photos helps most.
+- **Checking it** (`test/sharpness.test.js`): builds a made-up face with the old and the new solver and fails unless the new one is measurably closer to the picture (SSIM, seen from a normal distance) with no more tint.
+
+The command-line scripts below keep their own even grid.
 
 ### Run it locally
 

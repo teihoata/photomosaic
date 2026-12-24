@@ -1,11 +1,18 @@
+import { packTiling, unpackTiling } from "./tiling.js";
+
 /**
  * One saved project per browser, in IndexedDB, so work survives a reload.
  * Nothing here leaves the device. serialise() and restore() are pure; the store
  * writes a whole save in one transaction, so two tabs can't leave half of each.
  */
 
-/** Bump when the record changes shape: older saves are then thrown away. */
-export const FORMAT = 1;
+/**
+ * Bump when an older page couldn't read the record. Saves from OLDEST on are
+ * still opened; anything before it is thrown away.
+ * 2: mixed tile sizes (solved.tiling), the faces found, and finer tile signatures.
+ */
+export const FORMAT = 2;
+export const OLDEST = 1;
 /** Most bytes of photos kept: the main photo plus the tiles. */
 export const BUDGET = 150 * 1024 * 1024;
 
@@ -33,8 +40,8 @@ export function withinBudget(tiles, reserved, budget = BUDGET) {
 }
 
 /**
- * @param {object} project what is on screen: target {key,name,blob}, tiles,
- *   solved {cols,rows,assigned}|null, pins (Map cell -> {tile,tried}),
+ * @param {object} project what is on screen: target {key,name,blob,faces}, tiles,
+ *   solved {cols,rows,tiling,assigned}|null, pins (Map cell -> {tile,tried}),
  *   settings, album, isDemo
  * @returns {{record:object, blobs:Map<string,Blob>}}
  */
@@ -60,10 +67,10 @@ export function serialise({ target, tiles, solved, pins, settings, album, isDemo
     isDemo: Boolean(isDemo),
     settings: structuredClone(settings),
     album: album ? { link: album.link, title: album.title } : null,
-    target: { key: target.key, name: target.name },
+    target: { key: target.key, name: target.name, faces: structuredClone(target.faces ?? []) },
     tiles: saved,
     // A mosaic with a tile that didn't fit is matched again instead.
-    solved: cells && cells.every(Boolean) ? { cols: solved.cols, rows: solved.rows, cells } : null,
+    solved: cells && cells.every(Boolean) ? { cols: solved.cols, rows: solved.rows, tiling: packTiling(solved.tiling), cells } : null,
     pins: [...(pins || [])]
       .filter(([, pin]) => keys.has(pin.tile))
       .map(([cell, pin]) => ({ cell, key: keys.get(pin.tile), tried: [...pin.tried].map((t) => keys.get(t)).filter(Boolean) })),
@@ -72,7 +79,7 @@ export function serialise({ target, tiles, solved, pins, settings, album, isDemo
 }
 
 const usable = (record) =>
-  Boolean(record && record.version === FORMAT && record.target && Array.isArray(record.tiles) && record.settings);
+  Boolean(record && record.version >= OLDEST && record.version <= FORMAT && record.target && Array.isArray(record.tiles) && record.settings);
 
 /** Back to live shapes, or null if the save can't be used. */
 export function restore(record, blobs) {
@@ -84,8 +91,9 @@ export function restore(record, blobs) {
   const index = new Map(tiles.map((t, i) => [t.key, i]));
   let solved = null;
   const s = record.solved;
-  if (s && s.cells.length === s.cols * s.rows && s.cells.every((key) => index.has(key))) {
-    solved = { cols: s.cols, rows: s.rows, assigned: Int32Array.from(s.cells, (key) => index.get(key)) };
+  const tiling = s && unpackTiling(s.cols, s.rows, s.tiling);
+  if (tiling && s.cells.length === tiling.count && s.cells.every((key) => index.has(key))) {
+    solved = { cols: s.cols, rows: s.rows, tiling, assigned: Int32Array.from(s.cells, (key) => index.get(key)) };
   }
   const pins = new Map(
     (record.pins || [])

@@ -1,7 +1,7 @@
 /**
  * Browser-side image preparation, colour finishing and canvas helpers.
  */
-import { rgb3x3ToLabVector } from "./color.js";
+import { SIG_SIDE, signatureAt } from "./signature.js";
 import { cropRect } from "./crop.js";
 
 export const IMAGE_EXTS = new Set([
@@ -176,20 +176,15 @@ function dHashFromCanvas(tileCanvas) {
   return { lo: lo >>> 0, hi: hi >>> 0 };
 }
 
-function labFromCanvas(tileCanvas) {
-  const c = makeCanvas(3, 3);
+/** What the matcher knows a tile by. Also remakes it for tiles saved by an older page. */
+export function tileSignature(source) {
+  const side = SIG_SIDE * 4;
+  const c = makeCanvas(side, side);
   const ctx = c.getContext("2d", { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(tileCanvas, 0, 0, 3, 3);
-  const d = ctx.getImageData(0, 0, 3, 3).data;
-  const raw = new Array(27);
-  for (let i = 0; i < 9; i++) {
-    raw[i * 3] = d[i * 4];
-    raw[i * 3 + 1] = d[i * 4 + 1];
-    raw[i * 3 + 2] = d[i * 4 + 2];
-  }
-  return rgb3x3ToLabVector(raw);
+  ctx.drawImage(source, 0, 0, side, side);
+  return signatureAt(ctx.getImageData(0, 0, side, side).data, side, 0, 0, side);
 }
 
 /** The small copy of a tile that the preview is drawn from. */
@@ -228,7 +223,7 @@ export async function prepareTileImage(decoded, tilePx = 200) {
 
   const blob = await canvasToBlob(tileCanvas, "image/jpeg", 0.92);
   const dhash = dHashFromCanvas(tileCanvas);
-  const lab = labFromCanvas(tileCanvas);
+  const lab = tileSignature(tileCanvas);
 
   const thumb = await makeThumb(tileCanvas);
 
@@ -322,40 +317,41 @@ export function finishCellData(targetData, mosaicData, area, blend, tint) {
 /**
  * Finish a preview-sized frame entirely in memory. `mosaic` is a fresh copy
  * of the clean base mosaic RGBA array (mutated in place); `target` is already
- * graded. Tile cells are tilePx x tilePx in a W x H grid with W = cols*tilePx.
+ * graded. Each tile of the tiling is `unitPx` pixels per unit, and W is
+ * ucols * unitPx.
  */
-export function finishFullFrame(mosaic, target, W, H, cols, rows, tilePx, blend, tint) {
+export function finishFullFrame(mosaic, target, W, H, tiling, unitPx, blend, tint) {
   if (tint > 0) {
-    const f = tint / (tilePx * tilePx);
-    for (let r = 0; r < rows; r++) {
-      const y0 = r * tilePx;
-      for (let c = 0; c < cols; c++) {
-        const x0 = c * tilePx;
-        let smR = 0, smG = 0, smB = 0;
-        let stR = 0, stG = 0, stB = 0;
-        for (let y = y0; y < y0 + tilePx; y++) {
-          let idx = (y * W + x0) * 4;
-          for (let x = 0; x < tilePx; x++) {
-            smR += mosaic[idx];
-            smG += mosaic[idx + 1];
-            smB += mosaic[idx + 2];
-            stR += target[idx];
-            stG += target[idx + 1];
-            stB += target[idx + 2];
-            idx += 4;
-          }
+    const { count, xs, ys, sizes } = tiling;
+    for (let i = 0; i < count; i++) {
+      const side = sizes[i] * unitPx;
+      const f = tint / (side * side);
+      const x0 = xs[i] * unitPx;
+      const y0 = ys[i] * unitPx;
+      let smR = 0, smG = 0, smB = 0;
+      let stR = 0, stG = 0, stB = 0;
+      for (let y = y0; y < y0 + side; y++) {
+        let idx = (y * W + x0) * 4;
+        for (let x = 0; x < side; x++) {
+          smR += mosaic[idx];
+          smG += mosaic[idx + 1];
+          smB += mosaic[idx + 2];
+          stR += target[idx];
+          stG += target[idx + 1];
+          stB += target[idx + 2];
+          idx += 4;
         }
-        const dR = (stR - smR) * f;
-        const dG = (stG - smG) * f;
-        const dB = (stB - smB) * f;
-        for (let y = y0; y < y0 + tilePx; y++) {
-          let idx = (y * W + x0) * 4;
-          for (let x = 0; x < tilePx; x++) {
-            mosaic[idx] = Math.round(clampByte(mosaic[idx] + dR));
-            mosaic[idx + 1] = Math.round(clampByte(mosaic[idx + 1] + dG));
-            mosaic[idx + 2] = Math.round(clampByte(mosaic[idx + 2] + dB));
-            idx += 4;
-          }
+      }
+      const dR = (stR - smR) * f;
+      const dG = (stG - smG) * f;
+      const dB = (stB - smB) * f;
+      for (let y = y0; y < y0 + side; y++) {
+        let idx = (y * W + x0) * 4;
+        for (let x = 0; x < side; x++) {
+          mosaic[idx] = Math.round(clampByte(mosaic[idx] + dR));
+          mosaic[idx + 1] = Math.round(clampByte(mosaic[idx + 1] + dG));
+          mosaic[idx + 2] = Math.round(clampByte(mosaic[idx + 2] + dB));
+          idx += 4;
         }
       }
     }

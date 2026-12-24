@@ -4,6 +4,8 @@
  */
 import { closeIfPossible, makeCanvas, yieldToBrowser } from "./imaging.js";
 import { drawCaption } from "./layout.js";
+import { hitTile, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
+import { FIT } from "./viewer.js";
 import {
   FPS, MARK_STRIP, SHAPES, cameraAt, chooseClipType, defaultCell, endView, frameCount, levelFor, levelPlan,
   startView, viewRect,
@@ -73,25 +75,29 @@ async function buildAtlases(plan, scene, atlases, signal, onProgress) {
     const canvas = makeCanvas((c1 - c0 + 1) * px, (r1 - r0 + 1) * px);
     atlases.set(px, { ...level, canvas });
     const ctx = canvas.getContext("2d");
+    const { tiling, assigned, tiles } = scene;
+    const { per } = tiling;
+    // A row of usual tiles at a time, so only a few photos are ever decoded at
+    // once. Larger tiles hang over the edges and are drawn with the first row they touch.
+    const drawn = new Set();
     for (let r = r0; r <= r1; r++) {
       signal.throwIfAborted();
-      const row = [];
-      for (let c = c0; c <= c1; c++) row.push(scene.tiles[scene.assigned[r * scene.cols + c]]);
-      // A row's photos at a time, so only a few are ever decoded at once.
+      const row = tilesIn(tiling, c0 * per, (c1 + 1) * per - 1, r * per, (r + 1) * per - 1).filter((i) => !drawn.has(i));
       const bitmaps = new Map();
       try {
         await Promise.all(
-          [...new Set(row)].map(async (tile) => bitmaps.set(tile, await createImageBitmap(tile.blob)))
+          [...new Set(row.map((i) => tiles[assigned[i]]))].map(async (tile) => bitmaps.set(tile, await createImageBitmap(tile.blob)))
         );
-        row.forEach((tile, n) => {
-          const cell = scene.finishCell(bitmaps.get(tile), c0 + n, r, px);
-          ctx.drawImage(cell, n * px, (r - r0) * px);
+        for (const i of row) {
+          drawn.add(i);
+          const cell = scene.finishCell(bitmaps.get(tiles[assigned[i]]), i, (px * tiling.sizes[i]) / per);
+          ctx.drawImage(cell, (tiling.xs[i] / per - c0) * px, (tiling.ys[i] / per - r0) * px);
           release(cell);
-        });
+        }
       } finally {
         for (const bitmap of bitmaps.values()) closeIfPossible(bitmap);
       }
-      done += row.length;
+      done += c1 - c0 + 1;
       onProgress(done / total);
       await yieldToBrowser();
     }
@@ -144,7 +150,7 @@ async function record(canvas, type, total, draw, signal, onProgress) {
 /**
  * @param {Record<string, HTMLElement>} els the page's elements by id
  * @param {() => object} scene what is on screen: page, caption, cols, rows,
- *   base (the finished preview), tiles, assigned, finishCell(bitmap, c, r, px)
+ *   tiling, base (the finished preview), tiles, assigned, finishCell(bitmap, i, px)
  */
 export function createRevealDialog(els, scene) {
   const type = clipSupport();
@@ -172,7 +178,7 @@ export function createRevealDialog(els, scene) {
   }
 
   function drawPicker() {
-    const { page, cols, rows, tiles, assigned } = current;
+    const { page, tiling, tiles, assigned } = current;
     const canvas = els.revealPick;
     const width = 720;
     const shape = { width, height: Math.round((width * page.height) / page.width) };
@@ -181,10 +187,7 @@ export function createRevealDialog(els, scene) {
     const ctx = canvas.getContext("2d");
     drawView(ctx, shape, { cx: page.width / 2, cy: page.height / 2, w: page.width }, current);
     const scale = width / page.width;
-    const w = (page.inner.w / cols) * scale;
-    const h = (page.inner.h / rows) * scale;
-    const x = page.inner.x * scale + (cell % cols) * w;
-    const y = page.inner.y * scale + Math.floor(cell / cols) * h;
+    const [x, y, w, h] = ((r) => [r.x, r.y, r.w, r.h].map((n) => n * scale))(tileRect(tiling, cell, page.inner));
     for (const [colour, line] of [["#141414", 8], ["#ffffff", 4]]) {
       ctx.strokeStyle = colour;
       ctx.lineWidth = line;
@@ -195,23 +198,21 @@ export function createRevealDialog(els, scene) {
   }
 
   function pickAt(e) {
-    const { page, cols, rows } = current;
+    const { page, tiling } = current;
     const box = els.revealPick.getBoundingClientRect();
-    const c = Math.floor(((((e.clientX - box.left) / box.width) * page.width - page.inner.x) / page.inner.w) * cols);
-    const r = Math.floor(((((e.clientY - box.top) / box.height) * page.height - page.inner.y) / page.inner.h) * rows);
-    if (c < 0 || c >= cols || r < 0 || r >= rows) return;
-    cell = r * cols + c;
+    const { x, y, w, h } = page.inner;
+    const inner = { x: x / page.width, y: y / page.height, w: w / page.width, h: h / page.height };
+    const hit = hitTile(tiling, FIT, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height, inner);
+    if (hit < 0) return;
+    cell = hit;
     drawPicker();
   }
 
   function pickByKey(e) {
-    const { cols, rows } = current;
     const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!move) return;
     e.preventDefault();
-    const c = Math.min(cols - 1, Math.max(0, (cell % cols) + move[0]));
-    const r = Math.min(rows - 1, Math.max(0, Math.floor(cell / cols) + move[1]));
-    cell = r * cols + c;
+    cell = stepTile(current.tiling, cell, ...move);
     drawPicker();
   }
 
@@ -225,7 +226,7 @@ export function createRevealDialog(els, scene) {
     const total = frameCount(Number(els.revealLength.value));
     const scene = current;
     const { page, cols, rows } = scene;
-    const start = startView(page, cols, rows, cell, shape);
+    const start = startView(page, cols, rows, usualCell(scene.tiling, cell), shape);
     const end = endView(page, shape, marked ? MARK_STRIP : 0);
     const atlases = new Map();
     const canvas = els.revealStage;
@@ -311,7 +312,9 @@ export function createRevealDialog(els, scene) {
     open() {
       if (!type) return;
       current = scene();
-      cell = defaultCell(current.cols, current.rows);
+      const { cols, rows, tiling } = current;
+      const start = defaultCell(cols, rows);
+      cell = tileAtUnit(tiling, (start % cols) * tiling.per, Math.floor(start / cols) * tiling.per);
       say("");
       show(els.revealSetup);
       drawPicker();

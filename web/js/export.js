@@ -3,6 +3,7 @@ import {
   makeCanvas, canvasToBlob, closeIfPossible, yieldToBrowser, drawCover, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { cellEdges } from "./print-size.js";
+import { tilesIn } from "./tiling.js";
 import { setJpegDpi } from "./jpeg-dpi.js";
 import { drawCaption, pageLayout } from "./layout.js";
 
@@ -89,7 +90,7 @@ async function blendStrip(frame, tint, step) {
   for (let i = 0; i < BLEND_LEVELS.length; i++) {
     await step("Building the blend comparison…", 90 + i * 2);
     const out = new Uint8ClampedArray(frame.baseClean.data);
-    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.cols, frame.rows, frame.tilePx, BLEND_LEVELS[i], tint);
+    finishFullFrame(out, frame.gradedTargetData.data, frame.W, frame.H, frame.tiling, frame.unitPx, BLEND_LEVELS[i], tint);
     const panel = makeCanvas(frame.W, frame.H);
     panel.getContext("2d").putImageData(new ImageData(out, frame.W, frame.H), 0, 0);
     ctx.drawImage(panel, i * panelW, 0, panelW, panelH);
@@ -101,8 +102,8 @@ async function blendStrip(frame, tint, step) {
 }
 
 /**
- * Render the mosaic at full size, one row of tiles at a time, so only a single
- * full-size canvas is ever held.
+ * Render the mosaic at full size, one band of tiles at a time (a band is a row
+ * that no tile crosses), so only a single full-size canvas is ever held.
  *
  * @returns {Promise<{kind:string,blob:Blob,filename:string,label:string}[]>}
  */
@@ -116,9 +117,11 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
   const page = pageLayout(size, border);
   // The mosaic fills the page, or the rectangle inside the border.
   const { x: left, y: top, w: W, h: H } = page.inner;
-  const { cols, rows, assigned } = solved;
-  const xs = cellEdges(W, cols);
-  const ys = cellEdges(H, rows);
+  const { cols, tiling, assigned } = solved;
+  const { ucols, urows, band } = tiling;
+  // Every tile's edges come from these two lists, so neighbours always meet exactly.
+  const xs = cellEdges(W, ucols);
+  const ys = cellEdges(H, urows);
   const decoder = createTileDecoder(tiles);
   let full = null;
 
@@ -130,11 +133,12 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
       full.ctx.fillRect(0, 0, pageW, pageH);
     }
 
-    for (let r = 0; r < rows; r++) {
+    for (let r = 0; r < urows; r += band) {
+      const end = Math.min(urows, r + band);
       const y = ys[r];
-      const h = ys[r + 1] - y;
-      const rowTiles = Array.from(assigned.subarray(r * cols, (r + 1) * cols));
-      await decoder.load(rowTiles);
+      const h = ys[end] - y;
+      const cells = tilesIn(tiling, 0, ucols - 1, r, end - 1);
+      await decoder.load(cells.map((i) => assigned[i]));
 
       const targetRow = makeCanvas(W, h);
       const tctx = smoothContext(targetRow, { willReadFrequently: true });
@@ -142,20 +146,23 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
       const tileRow = makeCanvas(W, h);
       const mctx = smoothContext(tileRow, { willReadFrequently: true });
 
-      for (let c = 0; c < cols; c++) {
-        const x = xs[c];
-        const w = xs[c + 1] - x;
-        mctx.drawImage(decoder.get(rowTiles[c]), x, 0, w, h);
-        const tData = tctx.getImageData(x, 0, w, h);
-        const mData = mctx.getImageData(x, 0, w, h);
-        finishCellData(tData.data, mData.data, w * h, blend, tint);
-        mctx.putImageData(mData, x, 0);
+      for (const i of cells) {
+        const s = tiling.sizes[i];
+        const x = xs[tiling.xs[i]];
+        const w = xs[tiling.xs[i] + s] - x;
+        const dy = ys[tiling.ys[i]] - y;
+        const tall = ys[tiling.ys[i] + s] - y - dy;
+        mctx.drawImage(decoder.get(assigned[i]), x, dy, w, tall);
+        const tData = tctx.getImageData(x, dy, w, tall);
+        const mData = mctx.getImageData(x, dy, w, tall);
+        finishCellData(tData.data, mData.data, w * tall, blend, tint);
+        mctx.putImageData(mData, x, dy);
       }
       full.ctx.drawImage(tileRow, left, top + y);
       release(targetRow);
       release(tileRow);
       decoder.trim();
-      await step(`Placing tiles… row ${r + 1} of ${rows}`, 2 + ((r + 1) / rows) * 68);
+      await step(`Placing tiles… ${Math.round((end / urows) * 100)}%`, 2 + (end / urows) * 68);
     }
 
     drawCaption(full.ctx, page.caption, caption);
