@@ -22,6 +22,7 @@ Before you export you can:
 - **Look closer:** zoom the preview and tap a tile to see its photo, drop that photo, or use a different one in that spot.
 - **Place your main photo:** choose **Show original**, then drag and zoom it inside the print frame.
 - **Add a border and caption:** a white border, with an optional line of words under the mosaic.
+- **Make an explorable file:** one HTML file that opens in a browser with no internet. Pinch or scroll from the whole portrait down to single photos, tap a photo to see it, or play “find this photo”. Each photo is stored once, the dialog shows the estimated size for three qualities first, and the file is kept under 24 MB. **It contains the photos: anyone given the file can see them.** Photo names are left out. Some file and email previews (iPhone's Files among them) don't run scripts and show only the still picture.
 - **Make a reveal clip:** a 6 to 8 second video that starts on a handful of tiles and pulls back to the whole mosaic, in portrait, square or story shape. It is recorded on your device (MP4 where the browser can, otherwise WebM).
 
 ### For a printer or photo lab

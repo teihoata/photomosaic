@@ -12,7 +12,8 @@ export function wheelZooms(e) {
   return e.ctrlKey || e.metaKey;
 }
 
-export function attachGestures(el, { pan, zoom, tap, end }) {
+/** `plainWheel` is for a full-screen viewer, where there is no page to scroll. */
+export function attachGestures(el, { pan, zoom, tap, end, plainWheel = false }) {
   const pointers = new Map();
   let travelled = 0;
   let multi = false;
@@ -68,10 +69,12 @@ export function attachGestures(el, { pan, zoom, tap, end }) {
   el.addEventListener(
     "wheel",
     (e) => {
-      if (!wheelZooms(e)) return;
+      if (!plainWheel && !wheelZooms(e)) return;
       const r = box();
       const step = e.deltaMode === 1 ? 16 : 1;
-      const factor = Math.exp(-Math.max(-200, Math.min(200, e.deltaY * step)) * 0.01);
+      // A mouse wheel moves 100 at a time, so without Ctrl it needs a gentler rate.
+      const rate = wheelZooms(e) ? 0.01 : 0.003;
+      const factor = Math.exp(-Math.max(-200, Math.min(200, e.deltaY * step)) * rate);
       // Keep the browser's own page zoom out of it even at the zoom limit.
       e.preventDefault();
       zoom(factor, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);

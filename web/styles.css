@@ -199,3 +199,5 @@ footer{border-top:1px solid var(--ink);padding:1.75rem 0 2.75rem;display:flex;ju
 .print-shop h3{font-size:1.15rem}
 .print-shop .downloads{margin-top:.75rem}
 #wallCanvas{display:block;width:100%;height:auto;margin:.6rem 0;border:1px solid var(--rule)}
+.warning{margin:.6rem 0;padding:.6rem .75rem;border:1px solid var(--accent);background:var(--accent-soft);font-size:.9rem;line-height:1.5}
+.warning b{font-weight:600}
