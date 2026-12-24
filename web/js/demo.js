@@ -152,6 +152,123 @@ function drawDemoTile(g, size, index, r) {
   g.fillRect(0, 0, size, size);
 }
 
+/** A drawn person, for trying patterns: a face shows what they can do. */
+export async function makeDemoPortrait() {
+  const [W, H] = [900, 1125];
+  const canvas = makeCanvas(W, H);
+  const g = canvas.getContext("2d");
+  const fade = (x0, y0, x1, y1, ...stops) => {
+    const f = g.createLinearGradient(x0, y0, x1, y1);
+    stops.forEach((c, i) => f.addColorStop(i / (stops.length - 1), c));
+    return f;
+  };
+  const oval = (x, y, rx, ry, fill, turn = 0) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2);
+    g.fill();
+  };
+  const path = (fill, draw) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    draw();
+    g.fill();
+  };
+  const stroke = (colour, width, draw) => {
+    g.strokeStyle = colour;
+    g.lineWidth = width;
+    g.lineCap = "round";
+    g.beginPath();
+    draw();
+    g.stroke();
+  };
+
+  // Sea, sky and a hill, out of focus.
+  g.fillStyle = fade(0, 0, 0, H, "#8fc3e2", "#cfe5ea", "#e9d9b4");
+  g.fillRect(0, 0, W, H);
+  path("#6f9f7a", () => {
+    g.moveTo(0, 560);
+    g.bezierCurveTo(180, 430, 330, 520, 480, 600);
+    g.bezierCurveTo(650, 520, 800, 480, W, 590);
+    g.lineTo(W, 760);
+    g.lineTo(0, 760);
+  });
+  g.fillStyle = fade(0, 690, 0, H, "#3f8fb0", "#2b6e93");
+  g.fillRect(0, 690, W, H - 690);
+
+  // Hair behind, shoulders, neck.
+  oval(450, 470, 262, 318, "#2a1b17");
+  path("#2a1b17", () => g.roundRect(195, 470, 510, 400, 120));
+  path(fade(120, 0, 780, 0, "#d8453a", "#9d2430"), () => {
+    g.moveTo(60, H);
+    g.bezierCurveTo(80, 900, 250, 860, 370, 830);
+    g.lineTo(530, 830);
+    g.bezierCurveTo(660, 860, 820, 900, 840, H);
+  });
+  path(fade(350, 0, 560, 0, "#b87a55", "#8d5638"), () => {
+    g.moveTo(365, 660);
+    g.lineTo(535, 660);
+    g.bezierCurveTo(535, 800, 560, 835, 590, 850);
+    g.quadraticCurveTo(450, 960, 310, 850);
+    g.bezierCurveTo(345, 835, 365, 800, 365, 660);
+  });
+
+  // Face, lit from the left.
+  oval(450, 480, 196, 250, fade(255, 0, 650, 0, "#e2ab82", "#cf9068", "#a26a48"));
+  oval(345, 560, 62, 48, "rgba(222,120,95,.35)");
+  oval(548, 560, 58, 48, "rgba(190,88,70,.32)");
+  // Fringe swept to one side.
+  path("#33211b", () => {
+    g.moveTo(228, 480);
+    g.bezierCurveTo(215, 190, 450, 130, 600, 230);
+    g.bezierCurveTo(690, 290, 690, 420, 668, 500);
+    g.bezierCurveTo(640, 400, 590, 330, 520, 300);
+    g.bezierCurveTo(430, 360, 300, 350, 262, 400);
+    g.bezierCurveTo(245, 430, 240, 455, 228, 480);
+  });
+  stroke("rgba(140,95,70,.55)", 12, () => {
+    g.moveTo(300, 290);
+    g.bezierCurveTo(360, 210, 470, 200, 560, 245);
+  });
+
+  for (const x of [370, 530]) {
+    stroke("#2f1d17", 15, () => {
+      g.moveTo(x - 42, 428);
+      g.quadraticCurveTo(x, 402, x + 42, 426);
+    });
+    oval(x, 475, 41, 21, "#f6f1ea");
+    oval(x, 475, 20, 21, "#4a2c1c");
+    oval(x, 475, 10, 11, "#120c0a");
+    oval(x - 7, 467, 6, 6, "#ffffff");
+    stroke("#1f1411", 9, () => {
+      g.moveTo(x - 42, 471);
+      g.quadraticCurveTo(x, 440, x + 42, 471);
+    });
+  }
+  stroke("rgba(120,66,42,.65)", 11, () => {
+    g.moveTo(462, 490);
+    g.quadraticCurveTo(488, 560, 470, 578);
+    g.quadraticCurveTo(446, 590, 424, 576);
+  });
+  // A smile, with teeth.
+  path("#8c2b30", () => {
+    g.moveTo(366, 624);
+    g.quadraticCurveTo(450, 648, 534, 624);
+    g.quadraticCurveTo(450, 722, 366, 624);
+  });
+  path("#fbf6ee", () => {
+    g.moveTo(386, 635);
+    g.quadraticCurveTo(450, 652, 514, 635);
+    g.quadraticCurveTo(450, 680, 386, 635);
+  });
+  stroke("#b5484a", 11, () => {
+    g.moveTo(366, 624);
+    g.quadraticCurveTo(450, 645, 534, 624);
+  });
+  const blob = await canvasToBlob(canvas, "image/jpeg", 0.92);
+  return new File([blob], "demo-portrait.jpg", { type: "image/jpeg" });
+}
+
 export async function makeDemoData(onProgress) {
   const targetCanvas = drawTargetCanvas();
   const targetBlob = await canvasToBlob(targetCanvas, "image/jpeg", 0.92);

@@ -13,7 +13,8 @@ import {
   prepareTileImage, makeThumb, tileSignature, gradeTargetImageData, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { readZipEntries } from "./zip.js";
-import { makeDemoData } from "./demo.js";
+import { makeDemoData, makeDemoPortrait } from "./demo.js";
+import { createBuildStudio } from "./build-ui.js";
 import {
   DEFAULT_GROUP, basename, dedupeTiles, findGroupNames, isHeic, isImageItem, isZipItem, runPool,
 } from "./library.js";
@@ -116,6 +117,9 @@ const state = {
   cardCell: -1,
   album: null, // {link, title} of the last album loaded
 };
+
+/** "Build it" patterns: see build-ui.js. Made in wireBuild(). */
+let build = null;
 
 // --- Small helpers ---------------------------------------------------------
 function escapeHtml(s) {
@@ -283,11 +287,15 @@ function fillShapeFields() {
 
 function showShapeFields() {
   const { shape, shapeOn } = state;
-  els["step1-h"].textContent = shapeOn ? "Choose your shape" : "Choose your main photo";
-  els.shapeFields.hidden = els.lookFields.hidden = !shapeOn;
+  // Build it always works from the main photo, so the shape choices step aside.
+  const building = Boolean(build?.on);
+  els["step1-h"].textContent = shapeOn && !building ? "Choose your shape" : "Choose your main photo";
+  els.startChoice.hidden = building;
+  els.lookFields.hidden = !shapeOn;
+  els.shapeFields.hidden = !shapeOn || building;
   els.shapeTextFields.hidden = shape.kind !== "text";
   els.shapeFigureFields.hidden = shape.kind !== "figure";
-  els.targetBox.hidden = shapeOn && !shape.photo;
+  els.targetBox.hidden = shapeOn && !shape.photo && !building;
   els.focusCtrl.hidden = shapeOn;
   els.blendCtrl.hidden = els.tintCtrl.hidden = shapeOn && !showsPhoto();
   els.tintColourField.hidden = shape.mode !== "tint";
@@ -343,6 +351,7 @@ const EXAMPLES = {
 
 async function useExample(id) {
   if (isBusy()) return;
+  if (build.on) setBuildOn(false);
   Object.assign(state.shape, SHAPE_DEFAULTS, EXAMPLES[id], { photo: false });
   fillShapeFields();
   if (state.shapeOn) await updateShape();
@@ -555,9 +564,9 @@ function refreshButtons() {
       ? "Ready once the preview has finished."
       : nextStepText();
   scheduleSave();
-  els.step1.classList.toggle("done", Boolean(state.target));
+  els.step1.classList.toggle("done", Boolean(build?.on ? state.photo : state.target));
   els.step2.classList.toggle("done", state.tiles.length > 0);
-  els.studio.classList.toggle("empty", !state.target && state.tiles.length === 0);
+  els.studio.classList.toggle("empty", build?.on ? !state.photo : !state.target && state.tiles.length === 0);
 }
 
 function updateLibraryStats() {
@@ -733,6 +742,7 @@ function setTarget(photo) {
   state.showTarget = false;
   state.crop = CENTRED;
   syncTarget();
+  build?.photoChanged();
   showShapeFields();
 }
 
@@ -1034,8 +1044,20 @@ function clearDemo() {
   applySize();
 }
 
+/** In Build it the demo is one drawn portrait. Photos already added stay. */
+async function runBuildDemo() {
+  if (state.photo && !state.isDemo && !window.confirm("Replace your main photo with the demo?")) return;
+  const demo = await makeDemoPortrait();
+  const alone = !state.tiles.length;
+  await setTargetFile(demo, { demo: true });
+  if (alone) state.isDemo = true;
+  refreshButtons();
+  els.buildStage.scrollIntoView({ block: "nearest" });
+}
+
 async function runDemo() {
   if (isBusy()) return;
+  if (build.on) return runBuildDemo();
   if (!state.isDemo && ((!state.shapeOn && state.photo) || state.tiles.length > 0)) {
     if (!window.confirm("Replace your main photo and photos with the demo?")) return;
   }
@@ -2153,13 +2175,14 @@ function settings() {
   const custom = { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value };
   const { shapeOn, shape } = state;
   const favourites = state.favourites.map(tileKey);
-  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail, shapeOn, shape: { ...shape }, favourites };
+  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail, shapeOn, shape: { ...shape }, favourites, build: build.settings() };
 }
 
 /** What would be saved, in short, or "" while there is nothing settled to save. */
 function saveSignature() {
   if (!saving.checked || saving.offer || saving.failed || saving.forgotten) return "";
-  if (!state.target || !state.tiles.length || isBusy() || state.solveActive || state.cropMoved) return "";
+  if (build.on ? !build.pattern : !state.target || !state.tiles.length) return "";
+  if (isBusy() || state.solveActive || state.cropMoved) return "";
   const solved = hasCurrentSolution() ? state.solved.id : 0;
   return JSON.stringify([settings(), state.targetVersion, state.tileVersion, solved, state.album?.link, state.isDemo]);
 }
@@ -2167,7 +2190,7 @@ function saveSignature() {
 /** Save a moment after the last change. */
 function scheduleSave() {
   // Working on without answering: nothing is saved, so say so.
-  if (saving.offer && state.target && state.tiles.length) {
+  if (saving.offer && (build.on ? state.photo : state.target && state.tiles.length)) {
     showSaved("Not being saved yet. Choose Carry on or Start fresh at the top of the page.", false);
   }
   const signature = saveSignature();
@@ -2217,6 +2240,8 @@ function saveFailed() {
 }
 
 function showSaved(text, canForget) {
+  // One row for both modes: it sits under whichever preview is showing.
+  (build.on ? els.buildStatus : els.curateNote).after(els.savedRow);
   els.savedRow.hidden = false;
   els.savedText.textContent = text;
   els.forgetBtn.hidden = !canForget;
@@ -2231,7 +2256,8 @@ async function checkSaved() {
   }
   saving.checked = true;
   if (saving.offer) {
-    const what = saving.offer.isDemo ? "the demo mosaic" : "your mosaic";
+    const kind = saving.offer.building ? "pattern" : "mosaic";
+    const what = saving.offer.isDemo ? `the demo ${kind}` : `your ${kind}`;
     els.resumeText.textContent = `Carry on with ${what} from ${ddmmyyyy(saving.offer.savedAt)}?`;
     els.resumeBar.hidden = false;
     // A reload restores the old scroll position, which can leave the bar off screen.
@@ -2350,6 +2376,8 @@ function applySaved(saved, photo, loaded) {
   state.tileVersion++;
   recomputeGroups();
   state.isDemo = saved.isDemo;
+  build.restore(s.build);
+  setBuildOn(Boolean(s.build?.on));
   state.album = saved.album;
   if (saved.album) els.albumLink.value = saved.album.link;
 
@@ -2415,6 +2443,23 @@ function wireSaved() {
   els.forgetBtn.addEventListener("click", forgetSaved);
   // Phones may drop a hidden tab without warning, so don't wait out the delay.
   document.addEventListener("visibilitychange", () => document.hidden && saving.timer && saveNow());
+}
+
+// --- Build it ---------------------------------------------------------------
+/** Swap the mosaic's preview and panels for the pattern's, or back. */
+function setBuildOn(on) {
+  els[on ? "make-build" : "make-mosaic"].checked = true;
+  build.show(on);
+  els.stage.hidden = els.step2.hidden = els.mosaicPanel.hidden = on;
+  if (!els.savedRow.hidden) (on ? els.buildStatus : els.curateNote).after(els.savedRow);
+  showShapeFields();
+  refreshButtons();
+  if (!on && state.view.scale > 1) redrawSoon();
+}
+
+function wireBuild() {
+  build = createBuildStudio(els, { getPhoto: () => state.photo, linkTo, onChange: refreshButtons });
+  for (const on of [false, true]) els[on ? "make-build" : "make-mosaic"].addEventListener("change", () => setBuildOn(on));
 }
 
 // --- Event wiring ----------------------------------------------------------
@@ -2704,6 +2749,7 @@ function fillPresets() {
 
 if (typeof Worker === "function" && typeof createImageBitmap === "function" && typeof AbortSignal.timeout === "function") {
   fillPresets();
+  wireBuild();
   wireUi();
   showShapeFields();
   applySize();

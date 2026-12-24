@@ -40,7 +40,7 @@
   <main>
   <section class="intro">
     <h1>One picture, made of <em>hundreds</em> of your photos.</h1>
-    <p class="lede">Choose a main photo, add the photos to build it from, and download a file ready to print or share.</p>
+    <p class="lede">Choose a main photo, add the photos to build it from, and download a file ready to print or share. Or build it yourself from studs, beads, diamond dots or thread.</p>
     <div class="btns"><button type="button" id="demoBtn" data-lock>Try the demo</button></div>
     <div class="examples" role="group" aria-labelledby="examples-h">
       <p id="examples-h" class="sub">Or make a number, a word or a shape from them:</p>
@@ -62,11 +62,19 @@
     <p class="sub">Saved on this device only. Start fresh keeps it until you make a new mosaic.</p>
   </div>
 
+  <fieldset class="choice make-choice">
+    <legend class="sr">What to make from your photo</legend>
+    <div class="segments two">
+      <label for="make-mosaic"><input type="radio" name="make" id="make-mosaic" value="mosaic" checked data-lock><span>Photo mosaic<small>made of your photos</small></span></label>
+      <label for="make-build"><input type="radio" name="make" id="make-build" value="build" data-lock><span>Build it<small>studs, beads, dots or stitches</small></span></label>
+    </div>
+  </fieldset>
+
   <div id="studio" class="studio empty" tabindex="-1">
     <div class="panel panel-a">
       <section id="step1" class="step" aria-labelledby="step1-h">
         <div class="step-head"><span class="num" aria-hidden="true">1</span><h2 id="step1-h">Choose your main photo</h2></div>
-        <fieldset class="choice start-choice">
+        <fieldset class="choice start-choice" id="startChoice">
           <legend class="sr">What the mosaic looks like</legend>
           <div class="segments two">
             <label for="start-portrait"><input type="radio" name="start" id="start-portrait" value="portrait" checked data-lock><span>Portrait</span></label>
@@ -198,7 +206,115 @@
       </figure>
     </div>
 
-    <div class="panel panel-b">
+    <div id="buildStage" class="stagecol" hidden>
+      <figure class="frame">
+        <div class="matte">
+          <div class="canvas-wrap" id="buildFrame">
+            <canvas id="buildCanvas" width="960" height="1200" tabindex="0" role="application" aria-label="Pattern preview"></canvas>
+            <div id="buildPlaceholder" class="placeholder">
+              <span class="placeholder-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+              <p id="buildPlaceholderText" class="placeholder-text">Choose your main photo to begin, or try the demo.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption class="museum">
+          <span id="buildCaption"><i>Your pattern</i></span>
+          <span id="buildMeta"></span>
+          <button type="button" id="buildMoveBtn" class="small" disabled>Move photo</button>
+        </figcaption>
+        <div id="buildTools" class="view-tools" hidden>
+          <span id="buildHint" class="sub"></span>
+          <span class="view-buttons">
+            <button type="button" id="buildZoomOutBtn" class="small" aria-label="Zoom out">−</button>
+            <button type="button" id="buildZoomInBtn" class="small" aria-label="Zoom in">+</button>
+            <button type="button" id="buildFitBtn" class="small">Fit</button>
+          </span>
+        </div>
+        <p id="buildStatus" class="preview-status" role="status"></p>
+      </figure>
+    </div>
+
+    <div id="buildPanel" class="panel panel-build" hidden>
+      <section class="step" aria-labelledby="build2-h">
+        <div class="step-head"><span class="num" aria-hidden="true">2</span><h2 id="build2-h">Choose what to build</h2></div>
+        <div class="ctrl">
+          <fieldset class="choice" aria-describedby="buildNote">
+            <legend class="sr">Craft</legend>
+            <div class="segments two crafts">
+              <label for="craft-studs"><input type="radio" name="craft" id="craft-studs" checked><span>Brick studs</span></label>
+              <label for="craft-beads"><input type="radio" name="craft" id="craft-beads"><span>Fuse beads</span></label>
+              <label for="craft-dots"><input type="radio" name="craft" id="craft-dots"><span>Diamond dots</span></label>
+              <label for="craft-stitch"><input type="radio" name="craft" id="craft-stitch"><span>Cross-stitch</span></label>
+            </div>
+          </fieldset>
+          <span id="buildNote" class="sub"></span>
+          <fieldset class="choice" id="buildShapeField">
+            <legend>Shape of each piece</legend>
+            <div class="segments two">
+              <label for="piece-round"><input type="radio" name="piece" id="piece-round" checked><span>Round</span></label>
+              <label for="piece-square"><input type="radio" name="piece" id="piece-square"><span>Square</span></label>
+            </div>
+          </fieldset>
+        </div>
+        <div class="ctrl">
+          <label for="buildBoard">Size of each board</label>
+          <select id="buildBoard"></select>
+          <div class="ctrl-grid build-size">
+            <div><label for="buildAcross" id="buildAcrossLabel">Plates across</label><input type="number" id="buildAcross" min="1" max="12" step="1" inputmode="numeric"></div>
+            <div><label for="buildDown" id="buildDownLabel">Plates down</label><input type="number" id="buildDown" min="1" max="12" step="1" inputmode="numeric"></div>
+          </div>
+          <p id="buildSizeError" class="error" role="alert" hidden></p>
+          <p id="buildTotal" class="wall-total"></p>
+        </div>
+        <div class="ctrl">
+          <div class="row"><label for="buildColours">Most colours to use</label><output id="buildColoursOut" for="buildColours">24</output></div>
+          <input type="range" id="buildColours" min="8" max="40" value="24" step="1" aria-describedby="buildColoursHint">
+          <span id="buildColoursHint" class="sub">Fewer colours are simpler to buy and sort. More give smoother skin.</span>
+        </div>
+        <div class="ctrl">
+          <fieldset class="choice" aria-describedby="ditherHint">
+            <legend>Blend colours by mixing pieces</legend>
+            <div class="segments">
+              <label for="dither-none"><input type="radio" name="dither" id="dither-none"><span>Off</span></label>
+              <label for="dither-soft"><input type="radio" name="dither" id="dither-soft" checked><span>Soft</span></label>
+              <label for="dither-full"><input type="radio" name="dither" id="dither-full"><span>Strong</span></label>
+            </div>
+          </fieldset>
+          <span id="ditherHint" class="sub">Off gives flat areas that are quicker to build.</span>
+          <label class="check" for="buildFaces"><input type="checkbox" id="buildFaces" checked><span>Take extra care with faces<small>More of the colours go to skin, and eyes and mouths stay crisp.</small></span></label>
+        </div>
+        <div class="ctrl">
+          <label for="buildPrice" id="buildPriceLabel">Price per stud (NZ$)</label>
+          <input type="number" id="buildPrice" min="0" max="1000" step="any" inputmode="decimal" aria-describedby="buildCost">
+          <span id="buildCost" class="sub"></span>
+        </div>
+      </section>
+      <section class="step" aria-labelledby="build3-h">
+        <div class="step-head"><span class="num" aria-hidden="true">3</span><h2 id="build3-h">Check the parts and make the pack</h2></div>
+        <div id="buildParts" hidden>
+          <div class="row parts-head"><span id="buildPartsCount"></span><button type="button" id="buildUndoBtn" class="linkbtn" hidden></button></div>
+          <p class="sub">Choose a colour to see where it goes, lock it, or merge it into another.</p>
+          <div class="parts-cols" aria-hidden="true"><span>Colour</span><span>Count</span><span>With spare</span></div>
+          <ul id="buildList" class="parts"></ul>
+          <div id="partEdit" class="part-edit">
+            <p id="partInfo" class="sub"></p>
+            <label class="check" for="partLock"><input type="checkbox" id="partLock"><span>Lock this colour<small>It stays, whatever else you change.</small></span></label>
+            <label for="partInto">Merge into</label>
+            <div class="part-merge"><select id="partInto"></select><button type="button" id="partMergeBtn">Merge</button></div>
+          </div>
+        </div>
+        <div class="build-title">
+          <label for="buildTitle">Name on the cover</label>
+          <input type="text" id="buildTitle" maxlength="60" autocomplete="off" placeholder="Nan at the bach">
+        </div>
+        <div class="btns"><button type="button" id="buildMakeBtn" class="primary big" aria-describedby="buildMakeHint" disabled>Make my instruction pack</button></div>
+        <p id="buildMakeHint" class="hint"></p>
+        <progress id="buildProgress" max="100" value="0" aria-label="Making the instruction pack" hidden></progress>
+        <div id="buildLinks" class="downloads build-links"></div>
+      </section>
+    </div>
+
+    <div id="mosaicPanel" class="panel panel-b">
       <section id="step3" class="step" aria-labelledby="step3-h">
         <div class="step-head"><span class="num" aria-hidden="true">3</span><h2 id="step3-h">Tune and export</h2></div>
         <div class="ctrl">
@@ -378,6 +494,7 @@
       <li><span class="n" aria-hidden="true">2</span><h3>Match</h3><p>Your main photo is divided into tiles, smaller where there are faces and fine shapes. Each gets the photo whose colours, light and edges fit best, without using the same one too often or too close together.</p></li>
       <li><span class="n" aria-hidden="true">3</span><h3>Finish</h3><p>A little of your main photo is blended back in, so it's clear from across the room and still made of real photos up close.</p></li>
     </ol>
+    <p class="note"><b>Build it</b> skips the tile photos. Your main photo becomes a grid, each square takes the nearest of a few real colours, and you get numbered pages to build from.</p>
   </section>
 
   <section class="block" aria-labelledby="privacy-h">
@@ -391,7 +508,8 @@
         <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code.</td></tr>
         <tr><th scope="row">Explorable file</th><td>It is made on your device and holds copies of the photos in your mosaic. Anyone you give it to can see them. It asks nothing of the internet when opened.</td></tr>
         <tr><th scope="row">Gift file</th><td>It is made on your device and holds copies of the photos in your mosaic, your message, names and captions. Anyone you give it to can see them. It lasts as long as the file is kept, and asks nothing of the internet when opened.</td></tr>
-        <tr><th scope="row">Saved work</th><td>Your latest mosaic is saved in this browser, on this device only, so you can carry on later: the main photo, small copies of the tile photos, the album link and your settings. <b>Forget this mosaic</b> deletes it. On a shared computer, use it before you leave.</td></tr>
+        <tr><th scope="row">Build it patterns</th><td>The pattern, the instruction pack and the parts list are made on your device. Nothing is uploaded.</td></tr>
+        <tr><th scope="row">Saved work</th><td>Your latest mosaic is saved in this browser, on this device only, so you can carry on later: the main photo, small copies of the tile photos, the album link and your settings, a Build it pattern's among them. <b>Forget this mosaic</b> deletes it. On a shared computer, use it before you leave.</td></tr>
       </tbody>
     </table>
     <p class="note">Mosaic is open source, so you can <a href="https://github.com/teihoata/photomosaic" rel="noopener">check all of this in the code</a>. It isn't made by or connected with Google.</p>

@@ -89,6 +89,21 @@ Sizes: 40 × 50 cm, A4, A3, 16 × 20 in and 30 × 30 cm at 300 DPI; phone and de
 
 The studio in `web/` is plain HTML, CSS and ES modules with no build step or dependencies. It needs a current Chrome, Edge, Firefox or Safari. HEIC files open only in browsers that support them (Safari); a Google Photos link avoids the problem. Very large sizes may be more than a phone can make: iPhones stop at about 16.7 million pixels, which 40 × 50 cm, 16 × 20 in and A3 at 300 DPI exceed. When that happens the app offers the same print at a lower DPI (230 for 40 × 50 cm) in one tap.
 
+### Build it: studs, beads, diamond dots and cross-stitch
+
+Above step 1, choose **Build it** instead of **Photo mosaic**. Only the main photo is needed; it becomes a pattern to make by hand.
+
+- **What to build:** 1 × 1 brick studs (round or square) on baseplates, fuse beads on pegboards, diamond dots (2.5 mm drills), or cross-stitch.
+- **Size:** choose the board and how many across and down. You see the finished size in cm, the number of pieces, and a rough cost from a price per piece you can change. The starting prices are guesses, and boards, cloth and glue aren't included.
+- **Colours:** 8 to 40, picked for your photo from a built-in list for each craft. **Blend** mixes pieces to smooth skies and skin. **Extra care with faces** gives skin more of the colours and keeps eyes and mouths crisp.
+- **Move photo** places it in the frame. Zoom in to see single pieces; tap one for its colour and place.
+- **Parts list:** choose a colour to see where it goes, **lock** it so it always stays, or **merge** it into another. Counts update at once, and merges can be undone.
+- **The instruction pack:** an A4 PDF with a cover, a parts list (swatch, name, symbol, count, and count with 5% spare), and a page per board with a numbered grid, a symbol in every square that reads in black and white, and a “you are here” map. Also a CSV parts list and a picture. Cross-stitch adds an estimate of skeins.
+
+Colour names and values are this project's own, not a maker's. Match them to a shop's by eye or by the sRGB numbers; screens and real pieces differ, so check a few before buying them all. Limits: 12 boards each way and 160,000 pieces.
+
+The code: `web/js/pattern-palettes.js` (colours), `pattern.js` (quantising in OKLab, counts), `pattern-paint.js` (the look), `pattern-pdf.js` (the pack), `build-ui.js` and `pattern-worker.js` (the studio). The [command line](#build-it-patterns) uses the same modules.
+
 ### How the matching works
 
 - **Finding what matters** (`web/js/detail-map.js`): the browser's own `FaceDetector` where there is one; everywhere else, patches of skin colour with a face's outline and detail inside, plus strong shapes. It all runs on your device.
@@ -105,7 +120,7 @@ npm run web     # http://localhost:8787, with album links working
 npm test        # needs no npm install
 ```
 
-Without `npm install` the command-line shape test is skipped, and the browser test (`test/shape-browser.test.js`) is skipped unless Playwright is found: `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test`.
+Without `npm install` the command-line tests are skipped, and the browser tests (`test/*-browser.test.js`) are skipped unless Playwright is found: `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test`.
 
 Any static file server also works (`python3 -m http.server 5173 --directory web`). Without the proxy, the app replaces the album link box with instructions for the Google Photos **Download all** ZIP.
 
@@ -323,6 +338,19 @@ npm run build -- --shape heart --show-photo --target target/portrait.jpg
 
 `--shape` takes `heart`, `star`, `circle`, `house`, `paw` or `nz`; `--font` takes `anton`, `poppins`, `nunito`, `bitter` or `pacifico`; `--colour` takes `natural`, `tint` or `gradient`; `--outside` takes `white`, `soft` (with `--soft "#f3e9d7"`) or `ghost`. `--favourites` names photos by file name. The size, `--dpi`, `--cols`, `--png` and wall options work as above; without a size, a wide shape turns the print to landscape. The group and face options don't apply.
 
+## Build-it patterns
+
+`npm run pattern` makes the same patterns as **Build it**. It needs only the main photo, not the indexed tiles.
+
+```bash
+npm run pattern -- --target target/portrait.jpg
+npm run pattern -- --craft beads --boards 3x4 --colours 30 --title "Nan at Ōhope"
+npm run pattern -- --craft studs --board 32 --shape square --dither none --price 0.1
+npm run pattern -- --merge "Espresso=Ink black" --lock "Kōwhai gold"
+```
+
+`--craft` takes `studs`, `beads`, `dots` or `stitch`; `--board` takes `16`, `32` or `48` (studs), `29` or `52` (beads), `40` (dots), or the cloth count `11`, `14`, `16` or `18` (stitch); `--boards` is across x down (without it, a size that suits the photo); `--dither` takes `none`, `soft` or `full`; `--crop` takes `attention`, `center` or `top`; `--no-face-care` treats every part alike. `--merge` and `--lock` can be repeated. The PDF, CSV and JPEG go to `output/`, or to `--out`.
+
 ## Adding text
 
 ```bash
@@ -333,7 +361,7 @@ Creates a gallery-border version and a full-bleed bottom-caption version from `o
 
 ## Privacy
 
-In the browser, the explorable and gift files are made on your device. The one time photos are stored on a server is when a site has [private gift links](#private-gift-links) switched on and the maker ticks the box to upload a present.
+In the browser, the explorable and gift files and the Build it patterns are made on your device. The one time photos are stored on a server is when a site has [private gift links](#private-gift-links) switched on and the maker ticks the box to upload a present.
 
 Do not commit `photos/`, `target/`, `output/` or `.cache/` — they contain personal images and generated likenesses. The repository's `.gitignore` excludes them and the optional import scripts never store credentials.
 

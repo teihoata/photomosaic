@@ -252,3 +252,37 @@ footer{border-top:1px solid var(--ink);padding:1.75rem 0 2.75rem;display:flex;ju
 #favGrid button[aria-pressed=true]{border-color:var(--accent)}
 .shape-peek{display:none;width:100%;max-width:15rem;height:auto;margin:.6rem auto;border:1px solid var(--rule);background:#fff}
 @media (max-width:61.99rem){.shape-peek{display:block}}
+
+/* --- Build it: patterns --------------------------------------------------- */
+.make-choice{margin:0 0 1.25rem;max-width:36rem}
+.make-choice .segments{margin-top:0}
+.make-choice .segments span{flex-direction:column;min-height:3.4rem;font-size:1.1rem}
+.make-choice small{font-size:.82rem;opacity:.8}
+#buildCanvas{display:block;width:100%;height:100%;background:var(--paper2);cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#buildCanvas.zoomed{cursor:grab}
+.crafts label:nth-child(3){border-left:0}
+.crafts label:nth-child(n+3){border-top:1px solid var(--ink)}
+#buildShapeField{margin-top:.8rem}
+.build-size{margin-top:.7rem}
+#buildPriceLabel{display:block}
+#buildPrice{margin-top:.3rem;max-width:10rem}
+.parts-head{align-items:center}
+.parts-cols,.part{display:grid;grid-template-columns:minmax(0,1fr) 4rem 5.5rem;gap:.5rem;width:100%}
+.parts-cols{margin-top:.6rem;padding:0 .4rem .25rem;font-size:.82rem;color:var(--mute);border-bottom:1px solid var(--rule)}
+.parts-cols span:nth-child(n+2){text-align:right}
+.parts{list-style:none;margin:0 0 1rem;padding:0}
+.parts li{border-bottom:1px solid var(--rule)}
+.part{grid-template-columns:2.9rem minmax(0,1fr) 4rem 5.5rem;align-items:center;padding:.3rem .4rem;min-height:2.75rem;border:0;font-variant:normal;letter-spacing:0;font-size:.98rem;text-align:left;line-height:1.25}
+.part:hover,.part[aria-expanded=true]{background:var(--accent-soft);color:var(--ink)}
+.part-swatch{display:block;width:2.9rem;height:1.6rem;border:1px solid var(--mute);font:700 .95rem/1.5rem var(--sans);color:#000;text-align:center;padding-right:1.45rem}
+.part-name{overflow-wrap:anywhere}
+.part-name em{font-size:.8rem;color:var(--accent)}
+.part-count{text-align:right;font-variant-numeric:tabular-nums}
+.part-get{color:var(--mute)}
+.part-edit{padding:.4rem .4rem .8rem;background:rgba(240,217,205,.35)}
+.part-edit>label:not(.check){display:block;margin-top:.6rem;font-size:.95rem}
+.part-merge{display:flex;gap:.5rem;align-items:end}
+.part-merge select{flex:1 1 auto;min-width:0}
+.build-title{margin-top:.5rem}
+.build-title input{margin-top:.3rem}
+.build-links{margin-top:.8rem}
