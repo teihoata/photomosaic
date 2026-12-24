@@ -245,6 +245,7 @@
         <div class="btns">
           <button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button>
           <button type="button" id="revealBtn" class="big" disabled>Make a reveal clip</button>
+          <button type="button" id="wallBtn" class="big" disabled>See it framed on a wall</button>
         </div>
         <p id="exportHint" class="hint"></p>
         <p id="revealOff" class="hint" hidden>This browser can't record video, so reveal clips aren't offered here.</p>
@@ -255,6 +256,15 @@
         <p id="exportError" class="error" role="alert" hidden></p>
         <div class="btns"><button type="button" id="fitDpiBtn" class="primary big" data-lock hidden></button></div>
         <div id="outputs" class="outputs" hidden></div>
+        <section id="printShop" class="print-shop" aria-labelledby="printShop-h" hidden>
+          <h3 id="printShop-h">For a printer or photo lab</h3>
+          <p id="printShopSize" class="sub"></p>
+          <label class="check" for="bleedCheck"><input type="checkbox" id="bleedCheck" data-lock><span>Add 3 mm bleed and crop marks<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
+          <label class="check" for="keyCheck"><input type="checkbox" id="keyCheck" data-lock checked><span>Include a photo key<small>Which photo sits where, so everyone can find themselves.</small></span></label>
+          <div class="btns"><button type="button" id="pdfBtn" class="primary big" data-lock>Print-shop PDF</button></div>
+          <p id="pdfStatus" class="hint" role="status" hidden></p>
+          <div id="pdfLinks" class="downloads"></div>
+        </section>
       </section>
     </div>
   </div>
@@ -292,6 +302,23 @@
         <button type="button" id="removeTileBtn">Don't use this photo</button>
         <button type="button" id="closeCardBtn" class="ghost">Close</button>
       </div>
+    </div>
+  </dialog>
+  <dialog id="wallDialog" class="tile-card reveal" aria-labelledby="wall-h">
+    <div class="tile-card-body">
+      <div class="reveal-head">
+        <h2 id="wall-h">On the wall</h2>
+        <button type="button" id="wallCloseBtn" class="small ghost">Close</button>
+      </div>
+      <canvas id="wallCanvas" width="960" height="840" role="img" aria-label="Your mosaic framed and hung above a sideboard"></canvas>
+      <div class="ctrl-grid">
+        <div>
+          <label for="wallColour">Frame</label>
+          <select id="wallColour"></select>
+        </div>
+        <label class="check" for="wallMat"><input type="checkbox" id="wallMat" checked><span>With a mat</span></label>
+      </div>
+      <p id="wallMeta" class="sub"></p>
     </div>
   </dialog>
   <dialog id="revealDialog" class="tile-card reveal" aria-labelledby="reveal-h">

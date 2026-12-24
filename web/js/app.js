@@ -30,6 +30,8 @@ import { nextBestTile } from "./match.js";
 import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 import { BUDGET, createProjectStore, serialise } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
+import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
+import { FRAME_COLOURS, drawWall } from "./wall.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
@@ -74,6 +76,8 @@ const state = {
   totalDupes: 0,
   totalSkipped: 0,
   outputUrls: [],
+  printJob: null, // what the Print-shop PDF is made from: the export on screen
+  pdfUrls: [],
   outputsKey: null, // exportKey() of the files, or the lower-DPI offer, on screen
   fittedDpi: null,
   previewRaf: 0,
@@ -230,6 +234,7 @@ function refreshButtons() {
   els.cropResetBtn.disabled = isBusy() || (state.crop.cx === 0.5 && state.crop.cy === 0.5 && state.crop.zoom === 1);
   els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
   els.revealBtn.disabled = els.exportBtn.disabled;
+  els.wallBtn.disabled = els.exportBtn.disabled;
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
     ? "Fix the custom size above first."
@@ -1314,6 +1319,9 @@ function frameChanged(delay = 0) {
 
 // --- Export ----------------------------------------------------------------
 function clearOutputs() {
+  clearPdfs();
+  state.printJob = null;
+  els.printShop.hidden = true;
   for (const url of state.outputUrls) URL.revokeObjectURL(url);
   state.outputUrls = [];
   state.outputsKey = null;
@@ -1400,6 +1408,7 @@ async function exportFiles(dpi = null) {
       onProgress,
     });
     showOutputs(files);
+    offerPrintShop(files, size);
     state.outputsKey = exportKey(exportInputs());
     onProgress("Done. Your files are ready below.", 100);
     setPreviewStatus("Your files are ready to download.");
@@ -1428,6 +1437,142 @@ function offerDpi(dpi) {
   showError(els.exportError, `This browser couldn't make an image that large. It can try the same ${state.size.label} print with less fine detail.`);
   els.fitDpiBtn.textContent = `Make it at ${dpi} DPI instead`;
   els.fitDpiBtn.hidden = false;
+}
+
+// --- Print shop ------------------------------------------------------------
+function clearPdfs() {
+  for (const url of state.pdfUrls) URL.revokeObjectURL(url);
+  state.pdfUrls = [];
+  els.pdfLinks.replaceChildren();
+  els.pdfStatus.hidden = true;
+}
+
+/** Keep what this export was made from, so the PDF matches the files beside it. */
+function offerPrintShop(files, size) {
+  const { inner, width, height } = pageLayout(size, border());
+  const caption = state.borderStyle === "caption" ? state.caption.trim() : "";
+  state.printJob = {
+    jpeg: files.find((f) => f.kind === "print").blob,
+    preview: files.find((f) => f.kind === "preview").blob,
+    size,
+    inner: { x: inner.x / width, y: inner.y / height, w: inner.w / width, h: inner.h / height },
+    title: caption || `Photomosaic of ${state.target.name.replace(/\.[a-z0-9]+$/i, "")}`,
+    tiling: state.solved.tiling,
+    assigned: state.solved.assigned.slice(),
+    tiles: state.tiles.slice(),
+  };
+  const dims = printDimensions(size);
+  const cm = (mm) => Math.round(mm) / 10;
+  els.printShopSize.textContent =
+    `${cm(dims.widthMm)} × ${cm(dims.heightMm)} cm at ${dims.dpi} DPI, with a one-page print guide.` +
+    (dims.nominal ? " A screen size has no paper size, so it is worked out at 300 DPI." : "");
+  els.printShop.hidden = false;
+}
+
+function pdfLink(blob, filename, text, primary) {
+  const url = URL.createObjectURL(blob);
+  state.pdfUrls.push(url);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.className = primary ? "download primary" : "download";
+  const label = document.createElement("span");
+  label.className = "dl-label";
+  label.textContent = text;
+  const meta = document.createElement("span");
+  meta.className = "dl-meta";
+  meta.textContent = `${filename} · ${formatBytes(blob.size)}`;
+  a.append(label, meta);
+  els.pdfLinks.append(a);
+}
+
+async function makePdfs() {
+  const job = state.printJob;
+  if (isBusy() || !job) return;
+  const controller = new AbortController();
+  state.exporting = controller;
+  clearPdfs();
+  showError(els.exportError, "");
+  const bleed = els.bleedCheck.checked;
+  const names = pdfNames(job.size.filename, { bleed });
+  const step = async (text, pct) => {
+    els.exportStatus.textContent = text;
+    els.exportProgress.value = pct;
+    await yieldToBrowser();
+    controller.signal.throwIfAborted();
+  };
+  els.exportWrap.hidden = false;
+  els.cancelExportBtn.hidden = false;
+  refreshButtons();
+  try {
+    const options = { ...job, bleed, marks: bleed, printName: names.print };
+    await step("Making the print PDF…", 5);
+    const print = await artPdf(options);
+    await step("Writing the print guide…", 20);
+    const guide = await guidePdf(options);
+    let key = null;
+    if (els.keyCheck.checked) {
+      await step("Making the photo key…", 30);
+      key = await keyPdf({ ...options, onProgress: (done, total) => step(`Photo key: ${num(done)} of ${plural(total, "photo")}…`, 30 + (done / total) * 68) });
+    }
+    controller.signal.throwIfAborted();
+    pdfLink(print, names.print, bleed ? "Print file · send this one (bleed and crop marks)" : "Print file · send this one", true);
+    pdfLink(guide, names.guide, "Print guide · size, frame, paper and checklist");
+    if (key) pdfLink(key, names.key, "Photo key · who is where");
+    els.exportStatus.textContent = "Done. Your PDFs are ready below.";
+    els.exportProgress.value = 100;
+    els.pdfStatus.textContent = "Your PDFs are ready.";
+    els.pdfStatus.hidden = false;
+    els.cancelExportBtn.hidden = true;
+  } catch (err) {
+    els.exportWrap.hidden = true;
+    if (!controller.signal.aborted) {
+      console.error(err);
+      showError(els.exportError, `Couldn't make the PDF: ${messageOf(err)}`);
+    }
+  } finally {
+    state.exporting = null;
+    refreshButtons();
+  }
+}
+
+// --- On the wall -----------------------------------------------------------
+/** The whole page, border and caption included, at preview size. */
+function wallPicture() {
+  if (!state.previewCache) renderPreview();
+  const frame = finishedFrame(state.previewCache);
+  const page = layout();
+  const scale = frame.W / page.inner.w;
+  const canvas = makeCanvas(page.width * scale, page.height * scale);
+  const ctx = canvas.getContext("2d");
+  drawBorder(ctx, page, canvas.width, canvas.height);
+  ctx.drawImage(frame.canvas, page.inner.x * scale, page.inner.y * scale, page.inner.w * scale, page.inner.h * scale);
+  return canvas;
+}
+
+function wireWall() {
+  for (const [id, { label }] of Object.entries(FRAME_COLOURS)) els.wallColour.append(new Option(label, id));
+  let picture = null;
+  const draw = () => {
+    const dims = printDimensions(state.size);
+    drawWall(els.wallCanvas, picture, {
+      widthCm: dims.widthMm / 10, heightCm: dims.heightMm / 10, colour: els.wallColour.value, mat: els.wallMat.checked,
+    });
+    els.wallMeta.textContent = `${state.size.label} print above a 160 cm sideboard. Screen colours and paper differ a little.`;
+  };
+  els.wallBtn.addEventListener("click", () => {
+    if (isBusy() || !hasCurrentSolution()) return;
+    picture = wallPicture();
+    draw();
+    els.wallDialog.showModal();
+  });
+  els.wallColour.addEventListener("change", draw);
+  els.wallMat.addEventListener("change", draw);
+  els.wallCloseBtn.addEventListener("click", () => els.wallDialog.close());
+  els.wallDialog.addEventListener("click", (e) => e.target === els.wallDialog && els.wallDialog.close());
+  els.wallDialog.addEventListener("close", () => {
+    picture = null;
+  });
 }
 
 // --- Reveal clip -----------------------------------------------------------
@@ -1876,6 +2021,10 @@ function wireUi() {
   wireViewer();
   wireSaved();
   wireReveal();
+  wireWall();
+  els.pdfBtn.addEventListener("click", makePdfs);
+  els.bleedCheck.addEventListener("change", clearPdfs);
+  els.keyCheck.addEventListener("change", clearPdfs);
 
   // Last resort: say so rather than leaving a page that quietly stopped.
   const crashed = () => {
