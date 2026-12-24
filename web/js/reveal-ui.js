@@ -4,7 +4,7 @@
  */
 import { closeIfPossible, makeCanvas, yieldToBrowser } from "./imaging.js";
 import { drawCaption } from "./layout.js";
-import { hitTile, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
+import { hitTile, nearestShown, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
 import { FIT } from "./viewer.js";
 import {
   FPS, MARK_STRIP, SHAPES, cameraAt, chooseClipType, defaultCell, endView, frameCount, levelFor, levelPlan,
@@ -204,7 +204,7 @@ export function createRevealDialog(els, scene) {
     const { x, y, w, h } = page.inner;
     const inner = { x: x / page.width, y: y / page.height, w: w / page.width, h: h / page.height };
     const hit = hitTile(tiling, FIT, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height, inner);
-    if (hit < 0) return;
+    if (hit < 0 || current.hidden?.[hit]) return;
     cell = hit;
     drawPicker();
   }
@@ -213,7 +213,14 @@ export function createRevealDialog(els, scene) {
     const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!move) return;
     e.preventDefault();
-    cell = stepTile(current.tiling, cell, ...move);
+    // Carry on over blank tiles to the next one with a photo, if there is one that way.
+    let next = cell;
+    do {
+      const from = next;
+      next = stepTile(current.tiling, from, ...move);
+      if (next === from) return;
+    } while (current.hidden?.[next]);
+    cell = next;
     drawPicker();
   }
 
@@ -323,7 +330,7 @@ export function createRevealDialog(els, scene) {
       current = scene();
       const { cols, rows, tiling } = current;
       const start = defaultCell(cols, rows);
-      cell = tileAtUnit(tiling, (start % cols) * tiling.per, Math.floor(start / cols) * tiling.per);
+      cell = nearestShown(tiling, current.hidden, tileAtUnit(tiling, (start % cols) * tiling.per, Math.floor(start / cols) * tiling.per));
       say("");
       show(els.revealSetup);
       drawPicker();

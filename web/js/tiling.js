@@ -28,7 +28,7 @@ const PLANS = {
   faces: { splitAt: 0.3, maxSplit: 0.32, mergeBelow: 0.2 },
 };
 
-function build(cols, rows, per, cells) {
+export function tilingFrom(cols, rows, per, cells) {
   const count = cells.length / 3;
   const ucols = cols * per;
   const urows = rows * per;
@@ -59,7 +59,7 @@ function build(cols, rows, per, cells) {
 export function evenTiling(cols, rows) {
   const cells = new Int32Array(cols * rows * 3);
   for (let i = 0; i < cols * rows; i++) cells.set([i % cols, Math.floor(i / cols), 1], i * 3);
-  return build(cols, rows, 1, cells);
+  return tilingFrom(cols, rows, 1, cells);
 }
 
 /**
@@ -121,7 +121,7 @@ export function mixedTiling(cols, rows, scores, mode, allowed = { small: true, l
       }
     }
   }
-  return build(cols, rows, 2, cells);
+  return tilingFrom(cols, rows, 2, cells);
 }
 
 /** The least that has to be saved to get the same tiling back. */
@@ -140,7 +140,7 @@ export function unpackTiling(cols, rows, packed) {
     // Off its own multiple a tile would cross a render band.
     if (![1, 2, 4].includes(s) || x % s || y % s) return null;
   }
-  return build(cols, rows, 2, packed.cells);
+  return tilingFrom(cols, rows, 2, packed.cells);
 }
 
 /** The tile under box position (u, v), or -1. */
@@ -191,4 +191,18 @@ export function sizeCounts({ sizes }) {
   const counts = new Map();
   for (const s of sizes) counts.set(s, (counts.get(s) ?? 0) + 1);
   return [...counts].sort((a, b) => b[0] - a[0]);
+}
+
+/** A tile that shows, as near as can be to the one given. `hidden` marks those that don't. */
+export function nearestShown({ count, xs, ys, sizes }, hidden, i) {
+  if (!hidden?.[i]) return i;
+  const mid = (j, at) => at[j] + sizes[j] / 2;
+  let best = i;
+  let near = Infinity;
+  for (let j = 0; j < count; j++) {
+    if (hidden[j]) continue;
+    const d = Math.hypot(mid(j, xs) - mid(i, xs), mid(j, ys) - mid(i, ys));
+    if (d < near) [best, near] = [j, d];
+  }
+  return best;
 }

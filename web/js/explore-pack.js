@@ -3,6 +3,7 @@
  * it stores, how big it will be, and the page itself. No DOM.
  */
 import { packTiling } from "./tiling.js";
+import { hiddenTiles } from "./shape-paint.js";
 
 /** `large` is the side of the extra copy shown on tap, where the original is still to hand. */
 export const QUALITIES = Object.freeze([
@@ -79,11 +80,14 @@ export function fitQuality(quality, sample, { photos, originals = 0, fixedBytes,
  * Everything the file's viewer needs apart from the two full pictures.
  * Rectangles are in page pixels.
  */
-export function buildManifest({ title, caption, page, tiling, cells, photos, blend, tint }) {
+export function buildManifest({ title, caption, page, tiling, cells, photos, blend, tint, shape = null }) {
   if (cells.length !== tiling.count) throw new Error("Every tile needs a photo.");
   if (cells.some((i) => !photos[i])) throw new Error("A tile points at a photo that isn't in the file.");
   const uses = new Array(photos.length).fill(0);
-  for (const i of cells) uses[i]++;
+  const hidden = shape ? hiddenTiles(shape, tiling) : null;
+  cells.forEach((photo, i) => {
+    if (!hidden?.[i]) uses[photo]++;
+  });
   return {
     v: 1,
     title,
@@ -96,12 +100,13 @@ export function buildManifest({ title, caption, page, tiling, cells, photos, ble
     uses,
     blend,
     tint,
+    ...(shape ? { shape } : {}),
     photos: photos.map((p) => (p.large ? { t: p.thumb, l: p.large } : { t: p.thumb })),
   };
 }
 
 export const EXPLORE_MODULES = Object.freeze([
-  "color.js", "signature.js", "crop.js", "viewer.js", "tiling.js", "layout.js",
+  "color.js", "signature.js", "crop.js", "viewer.js", "tiling.js", "layout.js", "shape-paint.js",
   "imaging.js", "gestures.js", "explore-game.js", "explore-runtime.js",
 ]);
 

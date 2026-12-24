@@ -6,6 +6,7 @@
 import { BORDER_STYLES, MAX_CAPTION } from "../../web/js/layout.js";
 import { cleanGift } from "../../web/js/gift-pack.js";
 import { unpackTiling } from "../../web/js/tiling.js";
+import { checkLook, hiddenTiles } from "../../web/js/shape-paint.js";
 
 export class GiftError extends Error {
   constructor(code, status, message) {
@@ -51,8 +52,13 @@ export function checkUpload(body) {
   const photos = m.photos.map((p) => (p?.l === undefined ? { t: picture(p?.t) } : { t: picture(p.t), l: picture(p.l) }));
   need(Array.isArray(m.cells) && m.cells.length === tiling.count);
   const cells = m.cells.map((c) => int(c, 0, photos.length - 1));
+  const shape = m.shape === undefined ? null : checkLook(m.shape);
+  need(m.shape === undefined || shape);
+  const hidden = shape ? hiddenTiles(shape, tiling) : null;
   const uses = new Array(photos.length).fill(0);
-  for (const c of cells) uses[c]++;
+  cells.forEach((c, i) => {
+    if (!hidden?.[i]) uses[c]++;
+  });
   need(BORDER_STYLES.includes(m.page?.style));
   const caption = m.page.caption ? { ...rect(m.page.caption), fontSize: num(m.page.caption.fontSize, 1, 1e4) } : null;
   need(typeof m.caption === "string" && m.caption.length <= MAX_CAPTION * 2);
@@ -68,6 +74,7 @@ export function checkUpload(body) {
     uses,
     blend: num(m.blend, 0, 1),
     tint: num(m.tint, 0, 1),
+    ...(shape ? { shape } : {}),
     photos,
   };
   const gift = cleanGift(body.gift, { photos: photos.length, tiles: tiling.count });

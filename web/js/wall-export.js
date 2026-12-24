@@ -6,6 +6,7 @@
  * one band, a few hundred small tile photos and the finished files.
  */
 import { drawCover, finishCellData, yieldToBrowser } from "./imaging.js";
+import { paintShape } from "./shape-paint.js";
 import { createTileDecoder, makeFullCanvas, release } from "./export.js";
 import { cellEdges } from "./print-size.js";
 import { tilesIn } from "./tiling.js";
@@ -55,7 +56,7 @@ function unitSpan(edges, from, length) {
 }
 
 /** Draw one panel and save it as a JPEG. */
-async function renderPanel(panel, { wall, target, crop, tiles, solved, blend, tint, edges, decoder, writer, breathe, onProgress, maxCanvasPixels }) {
+async function renderPanel(panel, { wall, target, crop, tiles, solved, blend, tint, shape, edges, decoder, writer, breathe, onProgress, maxCanvasPixels }) {
   const { tiling, assigned } = solved;
   const { xs, ys } = edges;
   const [c0, c1] = unitSpan(xs, panel.x, panel.widthPx);
@@ -93,6 +94,7 @@ async function renderPanel(panel, { wall, target, crop, tiles, solved, blend, ti
         mctx.drawImage(decoder.get(assigned[i]), x, y, w, h);
         const picture = mctx.getImageData(x, y, w, h);
         finishCellData(tctx.getImageData(x, y, w, h).data, picture.data, w * h, blend, tint);
+        if (shape) paintShape(picture.data, shape, left + x, top + y, w, h, wall.widthPx, wall.heightPx);
         mctx.putImageData(picture, x, y);
         await breathe();
       }
@@ -123,7 +125,7 @@ async function renderPanel(panel, { wall, target, crop, tiles, solved, blend, ti
  * @param {Blob} o.preview the whole wall as one small JPEG, for the guide
  * @returns {Promise<{zip:{blob:Blob,filename:string}, files:{name:string,blob:Blob,panel?:object}[]}>}
  */
-export async function renderWall({ wall, target, crop, tiles, solved, blend, tint, format, bleed, preview, maxCanvasPixels, signal, onProgress }) {
+export async function renderWall({ wall, target, crop, tiles, solved, blend, tint, shape = null, format, bleed, preview, maxCanvasPixels, signal, onProgress }) {
   let last = performance.now();
   const breathe = async (always = false) => {
     if (always || performance.now() - last > BUSY_MS) {
@@ -148,7 +150,7 @@ export async function renderWall({ wall, target, crop, tiles, solved, blend, tin
     for (const panel of wall.panels) {
       const say = (share) => onProgress(`Panel ${panel.number} of ${total}… ${Math.round(share * 100)}%`, 2 + ((panel.number - 1 + share) / total) * 92);
       say(0);
-      const jpeg = await renderPanel(panel, { wall, target, crop, tiles, solved, blend, tint, edges, decoder, writer, breathe, onProgress: say, maxCanvasPixels });
+      const jpeg = await renderPanel(panel, { wall, target, crop, tiles, solved, blend, tint, shape, edges, decoder, writer, breathe, onProgress: say, maxCanvasPixels });
       if (format !== "pdf") files.push({ name: names.jpeg(panel), blob: jpeg, panel });
       if (withPdf) {
         const title = `${WALL_TITLE}, panel ${panel.number} (row ${panel.row + 1}, column ${panel.col + 1})`;

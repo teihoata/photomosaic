@@ -9,6 +9,7 @@ import { FIT, clampView, panBy, reveal, visibleCells, zoomAt } from "./viewer.js
 import { evenTiling, hitTile, tileAtUnit, tileRect, tilesIn, unpackTiling } from "./tiling.js";
 import { drawCaption } from "./layout.js";
 import { finishCellData } from "./imaging.js";
+import { hiddenTiles, paintShape } from "./shape-paint.js";
 import { attachGestures } from "./gestures.js";
 import { chooseGoal, hintCircle, tilesShowing, warmth } from "./explore-game.js";
 
@@ -36,6 +37,8 @@ export function startExplorer(doc) {
   let box = { w: 1, h: 1 };
   let frame = 0;
   let cursor = -1;
+  // A shape mosaic leaves some tiles blank: they hold no photo to look at or find.
+  const hidden = data.shape ? hiddenTiles(data.shape, tiling) : null;
 
   // --- Pictures -------------------------------------------------------------
   const images = new Map(); // photo -> Image, oldest first
@@ -86,6 +89,7 @@ export function startExplorer(doc) {
     tctx.drawImage(target, tiling.xs[tile] * ux, tiling.ys[tile] * uy, s * ux, s * uy, 0, 0, n, n);
     const mosaic = mctx.getImageData(0, 0, n, n);
     finishCellData(tctx.getImageData(0, 0, n, n).data, mosaic.data, n * n, data.blend, data.tint);
+    if (data.shape) paintShape(mosaic.data, data.shape, (tiling.xs[tile] * n) / s, (tiling.ys[tile] * n) / s, n, n, (tiling.ucols * n) / s, (tiling.urows * n) / s);
     mctx.putImageData(mosaic, 0, 0);
     return out;
   }
@@ -257,7 +261,7 @@ export function startExplorer(doc) {
 
   function newGoal() {
     goal = chooseGoal(data.photos.length, goal);
-    wanted = tilesShowing(data.cells, goal);
+    wanted = tilesShowing(data.cells, goal).filter((tile) => !hidden?.[tile]);
     found = [];
     circle = null;
     hints = 0;
@@ -321,6 +325,7 @@ export function startExplorer(doc) {
 
   // --- Controls -------------------------------------------------------------
   function choose(tile) {
+    if (hidden?.[tile]) return;
     if (goal >= 0) guess(tile);
     else openCard(tile);
   }

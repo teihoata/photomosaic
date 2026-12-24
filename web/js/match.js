@@ -44,9 +44,9 @@ function mulberry32(seed) {
  * squared differences give the distance. Nine sub-areas' worth, whatever the
  * signature's size, keeps it in step with the usage weights.
  */
-function prepare(labs, count, dims) {
+function prepare(labs, count, dims, shapeWeight = SHAPE_WEIGHT) {
   const areas = dims / 3;
-  const shapeScale = Math.sqrt((SHAPE_WEIGHT * 9) / areas);
+  const shapeScale = Math.sqrt((shapeWeight * 9) / areas);
   const meanScale = Math.sqrt(MEAN_WEIGHT * 9);
   const means = new Float32Array(count * 3);
   const shapes = new Float32Array(count * dims);
@@ -111,32 +111,45 @@ function nearCost({ x, y, half }, a, b, minDist) {
   return NEAR_PENALTY / (d * d) + (d < TOO_NEAR ? TOO_NEAR_PENALTY : 0);
 }
 
+/** Do two tiles share an edge or a corner? */
+function touches({ x, y, half }, a, b) {
+  const reach = half[a] + half[b] + 1e-6;
+  return Math.abs(x[a] - x[b]) <= reach && Math.abs(y[a] - y[b]) <= reach;
+}
+
 /**
  * The best photo for one tile of a finished mosaic, leaving every other tile
  * alone. Returns -1 when every photo is excluded.
  */
-export function nextBestTile({ tilesCount, labs, cellLabs, cols, tiling, assigned, excluded, options = {} }, cell) {
+export function nextBestTile({ tilesCount, labs, cellLabs, cols, tiling, assigned, excluded, hidden = null, options = {} }, cell) {
   const minDist = options.minDist ?? 9;
   const usageWeight = options.usageWeight ?? 2200;
   const skip = new Set(excluded);
   const dims = labs.length / tilesCount;
-  const photos = prepare(labs, tilesCount, dims);
-  const cells = prepare(cellLabs.subarray(cell * dims, (cell + 1) * dims), 1, dims);
+  const shapeWeight = options.meanOnly ? 0 : SHAPE_WEIGHT;
+  const photos = prepare(labs, tilesCount, dims, shapeWeight);
+  const cells = prepare(cellLabs.subarray(cell * dims, (cell + 1) * dims), 1, dims, shapeWeight);
   const spots = places(tiling, cols, assigned.length);
 
   // Penalty for each photo already sitting near this tile.
   const near = new Float64Array(tilesCount);
   const loads = loadOf(spots);
   const used = new Float64Array(tilesCount);
+  const beside = new Uint8Array(tilesCount);
   for (let i = 0; i < assigned.length; i++) {
+    if (hidden?.[i]) continue;
     used[assigned[i]] += loads[i];
-    if (i !== cell) near[assigned[i]] += nearCost(spots, i, cell, minDist);
+    if (i === cell) continue;
+    near[assigned[i]] += nearCost(spots, i, cell, minDist);
+    if (options.noTouch && touches(spots, i, cell)) beside[assigned[i]] = 1;
   }
+  // Only a library too small to avoid it may put a photo beside itself.
+  const everyoneBeside = beside.every((b, t) => b || skip.has(t));
 
   let best = -1;
   let bestScore = Infinity;
   for (let t = 0; t < tilesCount; t++) {
-    if (skip.has(t)) continue;
+    if (skip.has(t) || (beside[t] && !everyoneBeside)) continue;
     const u = used[t];
     const extra = u * usageWeight + u * u * usageWeight * 0.45 + near[t];
     if (extra >= bestScore) continue;
@@ -164,6 +177,10 @@ export function nextBestTile({ tilesCount, labs, cellLabs, cols, tiling, assigne
  * @param {object} input.options - seed, minDist, usageWeight, fair, fairReuse, maxGroupShare
  * @param {Iterable<number>} [input.excluded] - tile indexes that must not be used
  * @param {Iterable<[number, number]>} [input.pinned] - [cell, tile] pairs fixed in advance
+ * @param {Uint8Array} [input.hidden] - tiles that don't show: they use up no photo, and are
+ *   given the photo of a tile that does
+ * options.noTouch keeps a photo from sharing an edge or corner with itself, and
+ * options.meanOnly compares average colours only, for a plain target.
  * @param {(step: number, total: number) => void} [onProgress]
  */
 export function solveMatch(input, onProgress) {
@@ -178,6 +195,7 @@ export function solveMatch(input, onProgress) {
     rows,
     tiling = null,
     weights = null,
+    hidden = null,
     options = {},
   } = input;
 
@@ -210,6 +228,8 @@ export function solveMatch(input, onProgress) {
 
   const spots = places(tiling, cols, totalCells);
   const loads = loadOf(spots);
+  if (hidden) for (let i = 0; i < totalCells; i++) if (hidden[i]) loads[i] = 0;
+  const shown = (i) => !hidden?.[i];
   const totalLoad = loads.reduce((sum, n) => sum + n, 0);
 
   // --- Target share per branch -------------------------------------------
@@ -288,8 +308,9 @@ export function solveMatch(input, onProgress) {
   const gain = Float32Array.from({ length: totalCells }, (_, i) => 1 + IMPORTANT * (weights ? weights[i] : 0));
 
   const dims = labs.length / tilesCount;
-  const photos = prepare(labs, tilesCount, dims);
-  const cells = prepare(cellLabs, totalCells, dims);
+  const shapeWeight = options.meanOnly ? 0 : SHAPE_WEIGHT;
+  const photos = prepare(labs, tilesCount, dims, shapeWeight);
+  const cells = prepare(cellLabs, totalCells, dims, shapeWeight);
 
   const assigned = new Int32Array(totalCells).fill(-1);
   const usageCount = new Int32Array(tilesCount);
@@ -317,19 +338,19 @@ export function solveMatch(input, onProgress) {
     }
   }
 
-  for (let step = 0; step < totalCells; step++) {
-    const cellIdx = order[step];
+  const touching = (t, cell, except = -1) =>
+    (tilePositions[t] ?? []).some((other) => other !== cell && other !== except && touches(spots, other, cell));
 
+  // `capped` holds to the repeat and branch limits, `apart` to no photo beside itself.
+  const choose = (cellIdx, capped, apart) => {
     let bestTile = -1;
     let bestScore = Infinity;
-
     for (let t = 0; t < tilesCount; t++) {
-      if (assigned[cellIdx] >= 0) break;
       if (excluded[t]) continue;
-      if (effectiveReuse > 0 && load[t] >= effectiveMaxReuse) continue;
-
       const gIdx = groupIdx[t];
-      if (hasMultipleGroups && fair && groupUsage[gIdx] >= maxTilesByGroup[gIdx]) continue;
+      if (capped && effectiveReuse > 0 && load[t] >= effectiveMaxReuse) continue;
+      if (capped && hasMultipleGroups && fair && groupUsage[gIdx] >= maxTilesByGroup[gIdx]) continue;
+      if (apart && touching(t, cellIdx)) continue;
 
       const u = load[t];
       let score = u * usageWeight + u * u * (usageWeight * 0.45);
@@ -354,8 +375,20 @@ export function solveMatch(input, onProgress) {
         bestTile = t;
       }
     }
+    return bestTile;
+  };
 
-    if (assigned[cellIdx] < 0) {
+  const noTouch = Boolean(options.noTouch);
+  for (let step = 0; step < totalCells; step++) {
+    const cellIdx = order[step];
+
+    if (assigned[cellIdx] < 0 && shown(cellIdx)) {
+      let bestTile = choose(cellIdx, true, noTouch);
+      if (bestTile === -1 && noTouch) {
+        bestTile = choose(cellIdx, false, true);
+        if (bestTile === -1) bestTile = choose(cellIdx, true, false);
+        if (bestTile === -1) bestTile = choose(cellIdx, false, false);
+      }
       if (bestTile === -1) {
         throw new Error(
           `Not enough usable photos (${usable.toLocaleString()}) to fill ${totalCells.toLocaleString()} cells. Add more photos or reduce tiles per row.`
@@ -375,8 +408,8 @@ export function solveMatch(input, onProgress) {
     for (const other of tilePositions[t]) if (other !== cell && other !== except) sum += nearCost(spots, other, cell, minDist);
     return sum;
   };
-  const cost = Float64Array.from(assigned, (t, i) => distance(cells, i, photos, t) * gain[i]);
-  const free = order.filter((i) => !pinned[i]);
+  const cost = Float64Array.from(assigned, (t, i) => (shown(i) ? distance(cells, i, photos, t) * gain[i] : 0));
+  const free = order.filter((i) => !pinned[i] && shown(i));
   const tries = free.length > 1 ? free.length * TRADES : 0;
   const reportTrade = Math.max(1, Math.floor(tries / 10));
   for (let n = 0; n < tries; n++) {
@@ -386,6 +419,7 @@ export function solveMatch(input, onProgress) {
     const ta = assigned[a];
     const tb = assigned[b];
     if (ta === tb) continue;
+    if (noTouch && (touching(tb, a, b) || touching(ta, b, a))) continue;
     const before = cost[a] + cost[b] + nearby(ta, a, -1) + nearby(tb, b, -1);
     const nextA = distance(cells, a, photos, tb, before / gain[a]) * gain[a];
     if (nextA >= before) continue;
@@ -400,6 +434,15 @@ export function solveMatch(input, onProgress) {
     tilePositions[tb][tilePositions[tb].indexOf(b)] = a;
   }
   onProgress?.(totalCells, totalCells);
+  // A tile that doesn't show borrows a photo that does, so no file has to carry an extra one.
+  if (hidden) {
+    const seen = assigned.find((t, i) => t >= 0 && shown(i)) ?? 0;
+    let last = seen;
+    for (let i = 0; i < totalCells; i++) {
+      if (shown(i)) last = assigned[i];
+      else assigned[i] = last;
+    }
+  }
 
   let uniqueUsed = 0;
   let maxReuse = 0;

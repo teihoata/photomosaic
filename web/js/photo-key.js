@@ -25,15 +25,16 @@ export function tileRef({ per, xs, ys, sizes }, i) {
  * Every photo used, numbered from the top left of the mosaic.
  *
  * @returns {{photos:{number:number,tile:number,uses:number,refs:string[]}[], numberAt:Int32Array}}
- *   numberAt gives the photo number on each placed tile
+ *   numberAt gives the photo number on each placed tile, 0 on one that doesn't show
  */
-export function photoIndex(tiling, assigned) {
+export function photoIndex(tiling, assigned, hidden = null) {
   const order = Array.from({ length: tiling.count }, (_, i) => i).sort(
     (a, b) => tiling.ys[a] - tiling.ys[b] || tiling.xs[a] - tiling.xs[b]
   );
   const byTile = new Map();
   const numberAt = new Int32Array(tiling.count);
   for (const i of order) {
+    if (hidden?.[i]) continue;
     let photo = byTile.get(assigned[i]);
     if (!photo) {
       photo = { number: byTile.size + 1, tile: assigned[i], uses: 0, refs: [] };

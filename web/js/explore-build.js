@@ -6,6 +6,7 @@ import {
   canvasToBlob, closeIfPossible, decodeImage, drawCover, finishCellData, makeCanvas, prepareTileImage, yieldToBrowser,
 } from "./imaging.js";
 import { drawCaption } from "./layout.js";
+import { paintShape } from "./shape-paint.js";
 import { bundleModules } from "./explore-pack.js";
 
 const STILL_LONG_SIDE = 2400;
@@ -55,7 +56,7 @@ export async function largeCopy(tile, side, q) {
 
 /** The finished page as one picture, and the main photo small for the viewer to blend with. */
 export async function renderPictures(scene, step) {
-  const { page, caption, tiling, assigned, tiles, target, crop, blend, tint } = scene;
+  const { page, caption, tiling, assigned, tiles, target, crop, blend, tint, shape } = scene;
   const { ucols, urows, count, xs, ys, sizes } = tiling;
   const scale = STILL_LONG_SIDE / Math.max(page.width, page.height);
   const unit = Math.max(4, Math.floor((page.inner.w * scale) / ucols));
@@ -79,6 +80,7 @@ export async function renderPictures(scene, step) {
     closeIfPossible(bitmap);
     const cell = mctx.getImageData(x, y, side, side);
     finishCellData(uctx.getImageData(x, y, side, side).data, cell.data, side * side, blend, tint);
+      if (shape) paintShape(cell.data, shape, x, y, side, side, mosaic.width, mosaic.height);
     mctx.putImageData(cell, x, y);
     if (i % 100 === 99) await step("Painting the mosaic…", 5 + (i / count) * 30);
   }

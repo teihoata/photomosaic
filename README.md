@@ -25,6 +25,22 @@ Before you export you can:
 - **Make an explorable file:** one HTML file that opens in a browser with no internet. Pinch or scroll from the whole portrait down to single photos, tap a photo to see it, or play “find this photo”. Each photo is stored once, the dialog shows the estimated size for three qualities first, and the file is kept under 24 MB. **It contains the photos: anyone given the file can see them.** Photo names are left out. Some file and email previews (iPhone's Files among them) don't run scripts and show only the still picture.
 - **Make a reveal clip:** a 6 to 8 second video that starts on a handful of tiles and pulls back to the whole mosaic, in portrait, square or story shape. It is recorded on your device (MP4 where the browser can, otherwise WebM).
 
+### Numbers, words and shapes
+
+At step 1 choose **Shape** instead of **Portrait**. The mosaic is then a big “50”, “MUM”, a name or a picture, filled with your photos. Three examples at the top of the page set one up in a tap.
+
+- **Number or word:** up to 14 characters, macrons and accents included, in one of five bold fonts (Anton, Poppins, Nunito, Bitter, Pacifico). Longer phrases with a space go on two lines.
+- **Picture:** heart, star, circle, house, paw, or a hand-drawn outline of New Zealand.
+- **Colour:** **Natural** (the photos as they are, darker ones inside so the shape reads), **One colour**, or a **Gradient** from left to right.
+- **Outside the shape:** white, a soft colour, or faint photos.
+- **Edges:** tiles the outline crosses are split in four and cut along the line.
+- **A main photo inside** (optional): the tiles form that photo, cut to the shape.
+- **Favourite photos:** tap up to 8 and they get the most visible spots, larger where the print allows. No photo sits next to itself, unless the library is too small to avoid it.
+
+Print sizes, the print-shop PDF, wall pieces, the explorable file, the reveal clip and the gift work as they do for a portrait. **Match my shape** turns the frame to suit it. A wall piece's layout isn't chosen for you: a wide word suits **3 in a row**, while a heart suits a single row or square grid less well than one frame would, and can leave side panels blank.
+
+The font outlines are stored as path data in `web/js/fonts/` (SIL Open Font License, see `web/js/fonts/OFL.txt`). `web/js/shape.js` lays the tiles out and `web/js/shape-paint.js` cuts and colours them, the same way in the browser, the files it makes and the command line.
+
 ### Give it as a present
 
 **Make it a gift** turns the finished mosaic into a wrapped present. Add their name, yours and a message, pin up to ten favourite photos with a short caption each, and pick the photo the reveal starts on. The person who gets it unwraps it, reads your words, sees your moments, watches the photos fly in as the picture pulls back from the one you chose, and ends on the explorable mosaic, with **Replay** and **Make one for someone**. It works on a phone. With reduced motion switched on, nothing flies or moves on by itself.
@@ -88,6 +104,8 @@ The command-line scripts below keep their own even grid.
 npm run web     # http://localhost:8787, with album links working
 npm test        # needs no npm install
 ```
+
+Without `npm install` the command-line shape test is skipped, and the browser test (`test/shape-browser.test.js`) is skipped unless Playwright is found: `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test`.
 
 Any static file server also works (`python3 -m http.server 5173 --directory web`). Without the proxy, the app replaces the album link box with instructions for the Google Photos **Download all** ZIP.
 
@@ -291,6 +309,19 @@ npm run build -- --wall triptych --panel 40x50 --bleed --format both
 `--wall` takes `2x1`, `1x2`, `3x1`, `triptych`, `2x2`, `3x2`, `2x3` or `3x3` (across x down), `--panel` takes `a4`, `a3`, `30x40`, `40x50` or `50x70`, `--turn` takes `auto`, `portrait` or `landscape`, and `--format` takes `pdf`, `jpeg` or `both`. The tile count suits the wall unless you give `--cols` (tiles across the whole wall). The ZIP, the same files loose, and `wall_preview.jpg` go to `output/`. The largest wall took about a minute and 1.7 GB of memory. `--png` and the size options apply to single prints only.
 
 Useful options: `--min-dist`, `--usage-weight`, `--max-reuse`, `--priority-groups`, `--tile-tint`, `--seed`, `--no-fair`, `--fair-reuse`, `--width-cm`, `--height-cm`, `--dpi`.
+
+## Shape mosaics
+
+`--text` or `--shape` makes a number, word or picture from the indexed photos, with no main portrait needed.
+
+```bash
+npm run build -- --text 50 --colour gradient --colours "#e8702a,#7b2d8e"
+npm run build -- --text "Māui" --font pacifico --outside soft --favourites nan.jpg,koro.jpg
+npm run build -- --shape nz --outside ghost --wall 1x2 --panel a3 --format both
+npm run build -- --shape heart --show-photo --target target/portrait.jpg
+```
+
+`--shape` takes `heart`, `star`, `circle`, `house`, `paw` or `nz`; `--font` takes `anton`, `poppins`, `nunito`, `bitter` or `pacifico`; `--colour` takes `natural`, `tint` or `gradient`; `--outside` takes `white`, `soft` (with `--soft "#f3e9d7"`) or `ghost`. `--favourites` names photos by file name. The size, `--dpi`, `--cols`, `--png` and wall options work as above; without a size, a wide shape turns the print to landscape. The group and face options don't apply.
 
 ## Adding text
 

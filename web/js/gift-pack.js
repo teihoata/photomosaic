@@ -52,11 +52,11 @@ export function cleanGift(gift, { photos, tiles }) {
 }
 
 /** The tile showing `photo` that is nearest the middle of the picture, or -1. */
-export function tileFor(cells, photo, tiling) {
+export function tileFor(cells, photo, tiling, hidden = null) {
   let best = -1;
   let near = Infinity;
   for (let i = 0; i < cells.length; i++) {
-    if (cells[i] !== photo) continue;
+    if (cells[i] !== photo || hidden?.[i]) continue;
     const half = tiling.sizes[i] / 2;
     // A little above the middle, where a portrait's face usually is.
     const d = Math.hypot(tiling.xs[i] + half - tiling.ucols / 2, tiling.ys[i] + half - tiling.urows * 0.42);
