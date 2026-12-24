@@ -16,6 +16,7 @@
  *   npm run build
  *   node scripts/build-mosaic.mjs --target target/portrait.jpg --cols 40 --blend 0.25
  *   node scripts/build-mosaic.mjs --cols 48 --blend 0.20 --png
+ *   node scripts/build-mosaic.mjs --wall 3x3 --panel 50x70 --gap 2 --bleed
  */
 
 import fs from "node:fs";
@@ -23,6 +24,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { rgb3x3ToLabVector, labVectorDistSq } from "./color.mjs";
+import { exportWall } from "./wall-export.mjs";
+import { LAYOUTS, PANEL_SIZES, WALL_DEFAULTS, photosNeeded, planWall, printedTiles, sharpDetail } from "../web/js/wall-piece.js";
+import { evenTiling } from "../web/js/tiling.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -57,6 +61,13 @@ function parseArgs(argv) {
     seed: 42,
     png: false,
     cropPosition: "attention", // attention | center | top | north
+    wall: "", // a wall piece: one of the LAYOUTS in web/js/wall-piece.js, e.g. 3x3
+    panel: WALL_DEFAULTS.panel,
+    turn: WALL_DEFAULTS.turn, // auto | portrait | landscape
+    gapCm: WALL_DEFAULTS.gapCm,
+    edgeCm: WALL_DEFAULTS.edgeCm,
+    bleed: false,
+    format: "pdf", // pdf | jpeg | both
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -64,7 +75,7 @@ function parseArgs(argv) {
     else if (a === "--width-cm" && argv[i + 1]) args.widthCm = Number(argv[++i]) || 40;
     else if (a === "--height-cm" && argv[i + 1]) args.heightCm = Number(argv[++i]) || 50;
     else if (a === "--dpi" && argv[i + 1]) args.dpi = Number(argv[++i]) || 300;
-    else if (a === "--cols" && argv[i + 1]) args.cols = Math.max(8, Number(argv[++i]) || 40);
+    else if (a === "--cols" && argv[i + 1]) args.cols = args.colsAsked = Math.max(8, Number(argv[++i]) || 40);
     else if (a === "--blend" && argv[i + 1]) args.blend = Math.min(0.85, Math.max(0, Number(argv[++i])));
     else if (a === "--face-boost" && argv[i + 1]) args.faceBoost = Math.min(0.45, Math.max(0, Number(argv[++i])));
     else if (a === "--min-dist" && argv[i + 1]) args.minDist = Math.max(0, Number(argv[++i]));
@@ -78,6 +89,13 @@ function parseArgs(argv) {
     else if (a === "--seed" && argv[i + 1]) args.seed = Number(argv[++i]) || 42;
     else if (a === "--crop" && argv[i + 1]) args.cropPosition = argv[++i];
     else if (a === "--png") args.png = true;
+    else if (a === "--wall") args.wall = argv[++i] ?? "missing";
+    else if (a === "--panel" && argv[i + 1]) args.panel = argv[++i].toLowerCase();
+    else if (a === "--turn" && argv[i + 1]) args.turn = argv[++i];
+    else if (a === "--gap" && argv[i + 1]) args.gapCm = argv[++i];
+    else if (a === "--frame-edge" && argv[i + 1]) args.edgeCm = argv[++i];
+    else if (a === "--bleed") args.bleed = true;
+    else if (a === "--format" && argv[i + 1]) args.format = argv[++i];
     else if (a === "--no-fair") args.fair = false;
     else if (a === "--faces" && argv[i + 1]) {
       FACE_REGIONS = argv[++i].split(";").filter(Boolean).map((f) => {
@@ -129,7 +147,8 @@ function mulberry32(seed) {
 // Optional normalized regions (cx, cy, rx, ry, weight in 0..1); use --faces to set.
 let FACE_REGIONS = [];
 
-function blendBuffers(mosaicRgb, targetRgb, blend, width = 0, height = 0, faceBoost = 0) {
+/** `part` places the buffers in a larger picture, for a wall piece made one panel at a time. */
+function blendBuffers(mosaicRgb, targetRgb, blend, width = 0, height = 0, faceBoost = 0, part = { x: 0, y: 0, width, height }) {
   const out = Buffer.allocUnsafe(mosaicRgb.length);
   // Smooth feathered ellipses around optional focus regions
   // (normalized 0..1 coordinates of the cropped portrait)
@@ -138,8 +157,8 @@ function blendBuffers(mosaicRgb, targetRgb, blend, width = 0, height = 0, faceBo
   for (let i = 0, px = 0; i < mosaicRgb.length; i += 3, px++) {
     let localBlend = blend;
     if (faceBoost > 0 && width > 0 && height > 0) {
-      const x = (px % width) / width;
-      const y = Math.floor(px / width) / height;
+      const x = (part.x + (px % width)) / part.width;
+      const y = (part.y + Math.floor(px / width)) / part.height;
       let extra = 0;
       for (let r = 0; r < regions.length; r++) {
         const reg = regions[r];
@@ -176,6 +195,23 @@ function blendBuffers(mosaicRgb, targetRgb, blend, width = 0, height = 0, faceBo
   return out;
 }
 
+/** The wall piece asked for, with the size and tile count to match, or null. */
+async function wallPlan(args, targetPath) {
+  if (!args.wall) return null;
+  if (!LAYOUTS.some((l) => l.id === args.wall)) throw new Error(`--wall must be one of ${LAYOUTS.map((l) => l.id).join(", ")}.`);
+  if (!PANEL_SIZES.some((p) => p.id === args.panel)) throw new Error(`--panel must be one of ${PANEL_SIZES.map((p) => p.id).join(", ")}.`);
+  if (!["pdf", "jpeg", "both"].includes(args.format)) throw new Error("--format must be pdf, jpeg or both.");
+  const { autoOrient } = await sharp(targetPath, { failOn: "none" }).metadata();
+  const wall = planWall({ layout: args.wall, panel: args.panel, turn: args.turn, gapCm: args.gapCm, edgeCm: args.edgeCm }, autoOrient, args.dpi);
+  args.widthCm = wall.widthCm;
+  args.heightCm = wall.heightCm;
+  if (!args.colsAsked) {
+    const detail = sharpDetail(wall);
+    args.cols = wall.widthPx <= wall.heightPx ? detail : Math.round((detail * wall.widthPx) / wall.heightPx);
+  }
+  return wall;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -194,8 +230,9 @@ async function main() {
     throw new Error("Tile index is empty. Add photos and run `npm run prepare-tiles`.");
   }
 
-  const targetWidthPx = Math.round((args.widthCm / 2.54) * args.dpi);
-  const targetHeightPx = Math.round((args.heightCm / 2.54) * args.dpi);
+  const wall = await wallPlan(args, targetPath);
+  const targetWidthPx = wall ? wall.widthPx : Math.round((args.widthCm / 2.54) * args.dpi);
+  const targetHeightPx = wall ? wall.heightPx : Math.round((args.heightCm / 2.54) * args.dpi);
   const cols = args.cols;
   const rows = Math.round((cols * args.heightCm) / args.widthCm);
   const totalCells = cols * rows;
@@ -209,6 +246,15 @@ async function main() {
   console.log(`Print size      : ${args.widthCm} x ${args.heightCm} cm @ ${args.dpi} DPI (${targetWidthPx} x ${targetHeightPx} px)`);
   console.log(`Mosaic grid     : ${cols} cols x ${rows} rows = ${totalCells} tiles (${(args.widthCm / cols).toFixed(2)} cm / ${tileRenderPx} px per tile)`);
   console.log(`Portrait blend  : ${Math.round(args.blend * 100)}%\n`);
+  if (wall) {
+    const { needed, repeats, level } = photosNeeded(printedTiles(wall, evenTiling(cols, rows)), tiles.length);
+    console.log(`Wall piece      : ${wall.layoutLabel}, ${wall.panelLabel}, ${wall.gapCm} cm between frames`);
+    console.log(`On the wall     : ${wall.outerWidthCm.toFixed(1)} x ${wall.outerHeightCm.toFixed(1)} cm, frames (${wall.edgeCm} cm edge) and gaps included`);
+    if (level !== "good") console.log(`Note            : ${needed}+ photos look best at this size. With ${tiles.length}, each repeats about ${repeats} times.`);
+    console.log("");
+    // A small library still has to fill a large wall.
+    args.fairReuse = Math.max(args.fairReuse, Math.ceil((totalCells / tiles.length) * 1.25));
+  }
 
   // 1. Prepare target portrait cropped to exact mosaic aspect ratio
   const positionOption =
@@ -216,9 +262,12 @@ async function main() {
       ? sharp.strategy.attention
       : args.cropPosition;
 
+  // A whole wall at full size would not fit in memory. The photo itself is
+  // smaller than that anyway, so each panel enlarges its own part later.
+  const fit = wall ? Math.min(1, 6000 / Math.max(mosaicW, mosaicH)) : 1;
   const targetAlignedPng = await sharp(targetPath, { failOn: "none" })
     .rotate()
-    .resize(mosaicW, mosaicH, {
+    .resize(Math.round(mosaicW * fit), Math.round(mosaicH * fit), {
       fit: "cover",
       position: positionOption,
     })
@@ -459,6 +508,11 @@ async function main() {
     });
   }
   console.log("");
+
+  if (wall) {
+    await exportWall({ wall, targetPng: targetAlignedPng, targetGrid: targetGridRaw, tiles, tilesDir: TILES_DIR, assigned, cols, rows, args, blendBuffers, outDir: OUT_DIR, root: ROOT });
+    return;
+  }
 
   // 3. Load and resize only the used tiles into memory once (super fast!)
   console.log("Rendering high-resolution 300 DPI mosaic canvas...");

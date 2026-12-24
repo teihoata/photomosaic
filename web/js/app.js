@@ -6,10 +6,10 @@
 import { SIG_LENGTH, SIG_SIDE, cellSignatures } from "./signature.js";
 import { PROBE, detectFaces, facesInCrop, scoreDetail } from "./detail-map.js";
 import {
-  FOCUS_MODES, allowedSizes, hitTile, mixedTiling, sizeCounts, stepTile, tileRect, tilesIn, usualCell,
+  FOCUS_MODES, allowedSizes, evenTiling, hitTile, mixedTiling, sizeCounts, stepTile, tileRect, tilesIn, usualCell,
 } from "./tiling.js";
 import {
-  makeCanvas, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
+  makeCanvas, canvasToBlob, closeIfPossible, yieldToBrowser, decodeImage, drawCover,
   prepareTileImage, makeThumb, tileSignature, gradeTargetImageData, finishCellData, finishFullFrame,
 } from "./imaging.js";
 import { readZipEntries } from "./zip.js";
@@ -33,11 +33,16 @@ import { createRevealDialog } from "./reveal-ui.js";
 import { createExploreDialog } from "./explore-ui.js";
 import { exploreTitle } from "./explore-pack.js";
 import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
-import { FRAME_COLOURS, drawWall } from "./wall.js";
+import { FRAME_COLOURS, SCALE_GUIDES, drawWall, drawWallPiece } from "./wall.js";
+import {
+  LAYOUTS, PANEL_SIZES, WALL_DEFAULTS, checkWall, cmText, detailRange, photosNeeded, planWall, printedTiles, sharpDetail, wallSize,
+} from "./wall-piece.js";
+import { renderWall } from "./wall-export.js";
 
 const TILE_PREP_PX = 200;
 const PREVIEW_TARGET_WIDTH = 960;
 const FEW_PHOTOS = 100;
+const ONE_FRAME_DETAIL = { min: 16, max: 72 };
 const SOLVER_DEFAULTS = { seed: 42, minDist: 9, usageWeight: 2200, fairReuse: 4 };
 
 const els = {};
@@ -55,6 +60,10 @@ const state = {
   orientation: "auto",
   size: resolveSize({ preset: DEFAULT_PRESET }),
   sizeOk: true,
+  wallOn: false, // a wall piece: several frames, see wall-piece.js
+  wallChoice: { ...WALL_DEFAULTS },
+  wall: null, // the plan, while a wall piece is on screen
+  wallDetail: null, // tiles along its short side, or null for our own pick
   detail: 40,
   focus: "balanced", // which tile sizes go where, see tiling.js
   blend: 0.44,
@@ -132,7 +141,9 @@ function recomputeGroups() {
   state.groupCounts = counts;
 }
 
-const border = () => ({ style: state.borderStyle, borderMm: state.borderMm });
+/** A white border belongs to one print, so a wall piece has none. */
+const border = () => ({ style: state.wall ? "none" : state.borderStyle, borderMm: state.borderMm });
+const captionText = () => (!state.wall && state.borderStyle === "caption" ? state.caption.trim() : "");
 const layout = () => pageLayout(state.size, border());
 
 /** The mosaic's own size: the page, or what is left inside the border. */
@@ -141,13 +152,20 @@ function mosaicSize() {
   return { widthPx: inner.w, heightPx: inner.h };
 }
 
+/** Tiles along the short side. A wall piece keeps its own number, so one frame's stays as it was. */
+function detailNow() {
+  if (!state.wall) return state.detail;
+  const { min, max } = detailRange(state.wall);
+  return Math.min(max, Math.max(min, state.wallDetail ?? sharpDetail(state.wall)));
+}
+
 function grid() {
-  return gridFor(mosaicSize(), state.detail);
+  return gridFor(mosaicSize(), detailNow());
 }
 
 function currentSolveKey() {
   const { widthPx, heightPx } = mosaicSize();
-  return [state.detail, state.focus, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
+  return [detailNow(), state.focus, widthPx, heightPx, ...cropKey(), state.fair ? 1 : 0, state.tileVersion, state.targetVersion].join("|");
 }
 
 function cropKey() {
@@ -238,9 +256,11 @@ function refreshButtons() {
   els.revealBtn.disabled = els.exportBtn.disabled;
   els.wallBtn.disabled = els.exportBtn.disabled;
   els.exploreBtn.disabled = els.exportBtn.disabled;
+  els.exportBtn.textContent = state.wallOn ? "Make my wall piece" : "Make my mosaic";
+  els.wallBtn.textContent = state.wallOn ? "See it on a wall" : "See it framed on a wall";
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
-    ? "Fix the custom size above first."
+    ? `Fix the ${state.wallOn ? "wall piece" : "custom size"} above first.`
     : state.target && state.tiles.length > 0
       ? "Ready once the preview has finished."
       : nextStepText();
@@ -251,6 +271,7 @@ function refreshButtons() {
 }
 
 function updateLibraryStats() {
+  updateWallNeeds();
   const total = state.tiles.length;
   const unused = hasCurrentSolution() ? state.solved.usage.reduce((n, u) => n + (u === 0), 0) : null;
   els.libraryStats.hidden = total === 0;
@@ -265,9 +286,54 @@ function updateLibraryStats() {
   const notes = [];
   if (state.totalDupes > 0) notes.push(`${plural(state.totalDupes, "duplicate")} removed`);
   if (state.totalSkipped > 0) notes.push(`${plural(state.totalSkipped, "file")} skipped`);
-  if (total < FEW_PHOTOS) notes.push("Photos will repeat a lot. 200 or more looks best.");
+  if (total < FEW_PHOTOS && !state.wall) notes.push("Photos will repeat a lot. 200 or more looks best.");
   if (notes.length) html += `<span class="stat-note">${notes.join(" · ")}</span>`;
   els.libraryStats.innerHTML = html;
+}
+
+// --- Wall piece -------------------------------------------------------------
+const WALL_FIELDS = { layout: "wallLayout", panel: "wallPanel", turn: "wallTurn", gapCm: "wallGap", edgeCm: "wallEdge" };
+/** Roughly what one of our JPEGs takes, for saying how big the download will be. */
+const BYTES_PER_PIXEL = 0.35;
+
+function fillWallFields() {
+  for (const [key, id] of Object.entries(WALL_FIELDS)) els[id].value = state.wallChoice[key];
+}
+
+/** How big it is on the wall, and whether there are enough photos for it. */
+function updateWallNeeds() {
+  const { wall } = state;
+  els.wallTotal.hidden = els.wallNeeds.hidden = !wall;
+  if (!wall) return;
+  els.wallTotal.textContent = `${cmText(wall.outerWidthCm)} × ${cmText(wall.outerHeightCm)} cm on the wall, frames and gaps included.`;
+  const { cols, rows } = grid();
+  const tiles = printedTiles(wall, hasCurrentSolution() ? state.solved.tiling : evenTiling(cols, rows));
+  const have = state.tiles.length;
+  const { needed, repeats, level } = photosNeeded(tiles, have);
+  const about = `About ${num(Math.round(tiles / 100) * 100)} tiles show. For a good result, use ${num(needed)} photos or more.`;
+  els.wallNeeds.className = `sub ${level}`;
+  els.wallNeeds.textContent =
+    level === "good"
+      ? about + (have ? ` You have ${num(have)}.` : "")
+      : `${about} You have ${num(have)}, so each one repeats about ${num(repeats)} times${level === "poor" ? ", which will show" : ""}. Add photos, ${
+          detailNow() > detailRange(wall).min ? "or choose fewer tiles (larger and a little softer)" : "or choose fewer or smaller panels"
+        }.`;
+  const mb = (wall.panels.reduce((n, p) => n + p.widthPx * p.heightPx, 0) * BYTES_PER_PIXEL) / 1024 / 1024;
+  els.wallFiles.textContent = `${wall.panels.length} panels at 300 DPI and a one-page hanging guide, in one ZIP of up to about ${num(Math.max(10, Math.round((mb * (els.wallFormat.value === "both" ? 2 : 1)) / 10) * 10))} MB.`;
+}
+
+/** Cover what falls behind the gaps, so it is plain what will be printed. */
+function drawGaps(ctx, W, H, view = FIT, strength = 0.9) {
+  const { wall } = state;
+  if (!wall) return;
+  ctx.save();
+  ctx.setTransform((W * view.scale) / wall.widthPx, 0, 0, (H * view.scale) / wall.heightPx, -view.x * view.scale * W, -view.y * view.scale * H);
+  ctx.beginPath();
+  ctx.rect(0, 0, wall.widthPx, wall.heightPx);
+  for (const p of wall.panels) ctx.rect(p.x, p.y, p.widthPx, p.heightPx);
+  ctx.fillStyle = `rgba(239,232,218,${strength})`;
+  ctx.fill("evenodd");
+  ctx.restore();
 }
 
 // --- Size and tuning -------------------------------------------------------
@@ -277,7 +343,12 @@ function updateControlLabels() {
   const { widthPx } = mosaicSize();
   const cm = widthCm && (widthCm * widthPx) / state.size.widthPx;
   const each = cm ? `${(cm / cols).toFixed(1)} cm each` : `${Math.round(widthPx / cols)} px each`;
-  els.detailOut.textContent = String(state.detail);
+  // The range first: a slider won't take a value outside it.
+  const range = state.wall ? detailRange(state.wall) : ONE_FRAME_DETAIL;
+  els.detailRange.min = range.min;
+  els.detailRange.max = range.max;
+  els.detailRange.value = detailNow();
+  els.detailOut.textContent = String(detailNow());
   const mixed = state.focus !== "even" && sizesAllowed().small;
   els.tilesHint.textContent =
     (mixed ? `Most tiles ${each}, some smaller or larger.` : `${cols} × ${rows} = ${num(total)} tiles, ${each}.`) +
@@ -295,25 +366,42 @@ function updateControlLabels() {
   els.tintOut.textContent = `${Math.round(state.tint * 100)}%`;
   els.sizeHint.textContent = state.size.detail;
   els.previewFrame.style.setProperty("--ratio", String(state.size.widthPx / state.size.heightPx));
+  els.borderCtrl.hidden = state.wallOn;
+  els.wallExportCtrl.hidden = !state.wallOn;
+  els.wallBleedField.hidden = els.wallFormat.value === "jpeg";
+  updateWallNeeds();
   els.borderWidthField.hidden = state.borderStyle === "none";
   els.captionField.hidden = state.borderStyle !== "caption";
 }
 
 /** Re-read the size controls. Keeps the last good size while a custom one is invalid. */
 function applySize(before = currentSolveKey()) {
-  const custom = state.preset === "custom";
+  const custom = state.preset === "custom" && !state.wallOn;
+  els.wallFields.hidden = !state.wallOn;
+  els.presetFields.hidden = state.wallOn;
+  els["kind-wall"].checked = state.wallOn;
+  els["kind-one"].checked = !state.wallOn;
   els.customSize.hidden = !custom;
   els.dpiField.hidden = els.customUnit.value === "px";
   els.orientationField.hidden = !hasOrientation(state.preset);
   try {
-    state.size = resolveSize(
-      {
-        preset: state.preset,
-        orientation: state.orientation,
-        custom: { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value },
-      },
-      state.target
-    );
+    if (state.wallOn) {
+      const read = Object.fromEntries(Object.entries(WALL_FIELDS).map(([key, id]) => [key, els[id].value]));
+      const wall = planWall(read, state.target);
+      state.wallChoice = checkWall(read);
+      state.wall = wall;
+      state.size = wallSize(wall);
+    } else {
+      state.size = resolveSize(
+        {
+          preset: state.preset,
+          orientation: state.orientation,
+          custom: { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value },
+        },
+        state.target
+      );
+      state.wall = null;
+    }
     state.sizeOk = true;
     showError(els.sizeError, "");
   } catch (err) {
@@ -868,6 +956,7 @@ function renderTarget() {
   const img = ctx.getImageData(x, y, w, h);
   gradeTargetImageData(img.data);
   ctx.putImageData(img, x, y);
+  drawGaps(ctx, W, H, FIT, 0.6);
   els.previewPlaceholder.hidden = true;
   display.setAttribute("aria-label", "Your main photo in the print frame. Drag or use the arrow keys to move it, plus and minus to zoom, 0 to reset.");
   els.previewCaption.innerHTML = "<i>Your main photo</i>, as it will be cropped.";
@@ -997,6 +1086,7 @@ function drawPreview() {
   const exact = W === frame.W && H === frame.H;
   if (!zoomed && page.style === "none" && exact) ctx.putImageData(frame.pixels, 0, 0);
   else drawZoomed(ctx, frame, W, H, page, inner);
+  drawGaps(ctx, W, H, state.view);
   if (state.cursor >= 0) {
     const r = tileRect(frame.tiling, state.cursor, inner);
     const { x, y, scale } = state.view;
@@ -1337,13 +1427,42 @@ function clearOutputs() {
   els.fitDpiBtn.hidden = true;
 }
 
-const exportInputs = () => ({ ...state, solvedId: state.solved?.id ?? 0 });
+/** The files on screen were made with other choices of file. */
+function dropWallFiles() {
+  if (!state.exporting) clearOutputs();
+  els.exportWrap.hidden = true;
+}
+
+const exportInputs = () => ({ ...state, detail: detailNow(), borderStyle: border().style, solvedId: state.solved?.id ?? 0 });
 
 /** Take away downloads that no longer match the settings. Called after anything that might change them. */
 function invalidateOutputs() {
   if (state.exporting || !outputsAreStale(state.outputsKey, exportInputs())) return;
   clearOutputs();
   els.exportWrap.hidden = true;
+}
+
+/** A download button: what it is, then its file name and size. */
+function linkTo(url, blob, filename, text, primary = false) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.className = primary ? "download primary" : "download";
+  const label = document.createElement("span");
+  label.className = "dl-label";
+  label.textContent = text;
+  const meta = document.createElement("span");
+  meta.className = "dl-meta";
+  meta.textContent = `${filename} · ${formatBytes(blob.size)}`;
+  a.append(label, meta);
+  return a;
+}
+
+/** A link that lasts until the outputs are cleared. */
+function downloadLink(blob, filename, text) {
+  const url = URL.createObjectURL(blob);
+  state.outputUrls.push(url);
+  return linkTo(url, blob, filename, text);
 }
 
 function showOutputs(list) {
@@ -1361,18 +1480,7 @@ function showOutputs(list) {
       fig.append(img);
       els.outputs.append(fig);
     }
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = item.filename;
-    a.className = item.kind === "print" ? "download primary" : "download";
-    const label = document.createElement("span");
-    label.className = "dl-label";
-    label.textContent = item.label;
-    const meta = document.createElement("span");
-    meta.className = "dl-meta";
-    meta.textContent = `${item.filename} · ${formatBytes(item.blob.size)}`;
-    a.append(label, meta);
-    links.append(a);
+    links.append(linkTo(url, item.blob, item.filename, item.label, item.kind === "print"));
   }
   els.outputs.append(links);
   els.outputs.hidden = false;
@@ -1382,6 +1490,7 @@ function showOutputs(list) {
 async function exportFiles(dpi = null) {
   if (isBusy() || !state.sizeOk || !hasCurrentSolution()) return;
   if (!state.previewCache) renderPreview();
+  if (state.wall) return exportWall(dpi);
   const controller = new AbortController();
   state.exporting = controller;
   clearOutputs();
@@ -1436,10 +1545,82 @@ async function exportFiles(dpi = null) {
   }
 }
 
+/** One print file per panel, in a ZIP with the hanging guide. */
+async function exportWall(dpi) {
+  const controller = new AbortController();
+  state.exporting = controller;
+  clearOutputs();
+  showError(els.exportError, "");
+  const wall = dpi ? planWall({ ...state.wallChoice, turn: state.wall.turn }, state.target, dpi) : state.wall;
+  els.exportWrap.hidden = false;
+  els.cancelExportBtn.hidden = false;
+  refreshButtons();
+  const onProgress = (text, pct) => {
+    els.exportStatus.textContent = text;
+    els.exportProgress.value = pct;
+  };
+  try {
+    dropZoomCaches();
+    const picture = wallPicture();
+    const preview = await canvasToBlob(picture, "image/jpeg", 0.9);
+    picture.width = picture.height = 0;
+    const { zip, files } = await renderWall({
+      wall,
+      target: state.target,
+      crop: state.crop,
+      tiles: state.tiles,
+      solved: state.solved,
+      blend: state.blend,
+      tint: state.tint,
+      format: els.wallFormat.value,
+      bleed: els.wallBleed.checked,
+      preview,
+      maxCanvasPixels: window.MOSAIC_CONFIG?.maxCanvasPixels,
+      signal: controller.signal,
+      onProgress,
+    });
+    showOutputs([{ kind: "print", blob: zip.blob, filename: zip.filename, label: `Everything in one ZIP · ${plural(wall.panels.length, "panel")} at ${wall.dpi} DPI and the hanging guide` }]);
+    const each = document.createElement("details");
+    each.className = "help panel-files";
+    const summary = document.createElement("summary");
+    summary.textContent = "Or save the files one at a time";
+    const links = document.createElement("div");
+    links.className = "downloads";
+    for (const { name, blob, panel } of files) {
+      links.append(downloadLink(blob, name, panel ? `Panel ${panel.number} · row ${panel.row + 1}, column ${panel.col + 1} · ${cmText(panel.widthCm)} × ${cmText(panel.heightCm)} cm` : "Hanging guide · where each frame goes"));
+    }
+    each.append(summary, links);
+    els.outputs.append(each);
+    state.outputsKey = exportKey(exportInputs());
+    onProgress("Done. Your files are ready below.", 100);
+    setPreviewStatus("Your files are ready to download.");
+    els.cancelExportBtn.hidden = true;
+  } catch (err) {
+    els.exportWrap.hidden = true;
+    if (!controller.signal.aborted) {
+      console.error(err);
+      // No canvas here is near a phone's limit, so a failure means the device ran short of memory.
+      const largest = wall.panels.reduce((a, b) => (b.widthPx * b.heightPx > a.widthPx * a.heightPx ? b : a));
+      const fits = fitDpi({ ...largest, dpi: wall.dpi, label: "", filename: "" }, PHONE_CANVAS_PIXELS);
+      if (fits && fits < wall.dpi) offerDpi(fits);
+      else showError(els.exportError, `${messageOf(err)} Try fewer or smaller panels, close other tabs, or use a computer.`);
+    }
+  } finally {
+    state.exporting = null;
+    refreshButtons();
+    if (state.view.scale > 1) redrawSoon();
+  }
+}
+
 function offerDpi(dpi) {
   state.fittedDpi = dpi;
   state.outputsKey = exportKey(exportInputs());
-  showError(els.exportError, `This browser couldn't make an image that large. It can try the same ${state.size.label} print with less fine detail.`);
+  showError(
+    els.exportError,
+    state.wall
+      ? "This device couldn't make panels that large. It can try the same wall piece with less fine detail."
+      : `This browser couldn't make an image that large. It can try the same ${state.size.label} print with less fine detail.`
+  );
   els.fitDpiBtn.textContent = `Make it at ${dpi} DPI instead`;
   els.fitDpiBtn.hidden = false;
 }
@@ -1455,7 +1636,7 @@ function clearPdfs() {
 /** Keep what this export was made from, so the PDF matches the files beside it. */
 function offerPrintShop(files, size) {
   const { inner, width, height } = pageLayout(size, border());
-  const caption = state.borderStyle === "caption" ? state.caption.trim() : "";
+  const caption = captionText();
   state.printJob = {
     jpeg: files.find((f) => f.kind === "print").blob,
     preview: files.find((f) => f.kind === "preview").blob,
@@ -1477,18 +1658,7 @@ function offerPrintShop(files, size) {
 function pdfLink(blob, filename, text, primary) {
   const url = URL.createObjectURL(blob);
   state.pdfUrls.push(url);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.className = primary ? "download primary" : "download";
-  const label = document.createElement("span");
-  label.className = "dl-label";
-  label.textContent = text;
-  const meta = document.createElement("span");
-  meta.className = "dl-meta";
-  meta.textContent = `${filename} · ${formatBytes(blob.size)}`;
-  a.append(label, meta);
-  els.pdfLinks.append(a);
+  els.pdfLinks.append(linkTo(url, blob, filename, text, primary));
 }
 
 async function makePdfs() {
@@ -1557,8 +1727,20 @@ function wallPicture() {
 
 function wireWall() {
   for (const [id, { label }] of Object.entries(FRAME_COLOURS)) els.wallColour.append(new Option(label, id));
+  for (const [id, { label }] of Object.entries(SCALE_GUIDES)) els.wallGuide.append(new Option(label, id));
   let picture = null;
   const draw = () => {
+    const { wall } = state;
+    els.wallGuideField.hidden = !wall;
+    els.wallMatField.hidden = Boolean(wall);
+    if (wall) {
+      const guide = els.wallGuide.value;
+      drawWallPiece(els.wallCanvas, picture, wall, { colour: els.wallColour.value, guide });
+      els.wallCanvas.setAttribute("aria-label", `Your wall piece: ${wall.panelLabel}, with a ${guide} for size`);
+      els.wallMeta.textContent = `${cmText(wall.outerWidthCm)} × ${cmText(wall.outerHeightCm)} cm in all, ${cmText(wall.gapCm)} cm between frames. ${els.wallNeeds.textContent}`;
+      return;
+    }
+    els.wallCanvas.setAttribute("aria-label", "Your mosaic framed and hung above a sideboard");
     const dims = printDimensions(state.size);
     drawWall(els.wallCanvas, picture, {
       widthCm: dims.widthMm / 10, heightCm: dims.heightMm / 10, colour: els.wallColour.value, mat: els.wallMat.checked,
@@ -1573,6 +1755,7 @@ function wireWall() {
   });
   els.wallColour.addEventListener("change", draw);
   els.wallMat.addEventListener("change", draw);
+  els.wallGuide.addEventListener("change", draw);
   els.wallCloseBtn.addEventListener("click", () => els.wallDialog.close());
   els.wallDialog.addEventListener("click", (e) => e.target === els.wallDialog && els.wallDialog.close());
   els.wallDialog.addEventListener("close", () => {
@@ -1626,9 +1809,9 @@ const ddmmyyyy = (ms) => {
 };
 
 function settings() {
-  const { preset, orientation, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop } = state;
+  const { preset, orientation, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail } = state;
   const custom = { w: els.customW.value, h: els.customH.value, unit: els.customUnit.value, dpi: els.customDpi.value };
-  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop };
+  return { preset, orientation, custom, detail, focus, blend, tint, borderStyle, borderMm, caption, fair, crop, wallOn, wallChoice, wallDetail };
 }
 
 /** What would be saved, in short, or "" while there is nothing settled to save. */
@@ -1761,6 +1944,14 @@ async function carryOn() {
   });
 }
 
+function savedWall({ wallOn, wallChoice, wallDetail }) {
+  try {
+    return { wallOn: Boolean(wallOn), wallChoice: checkWall(wallChoice), wallDetail: wallDetail > 0 ? wallDetail : null };
+  } catch {
+    return { wallOn: false, wallChoice: { ...WALL_DEFAULTS }, wallDetail: null };
+  }
+}
+
 /** Put the studio back as it was, without matching again when the mosaic is intact. */
 function applySaved(saved, photo, loaded) {
   const s = saved.settings;
@@ -1772,14 +1963,16 @@ function applySaved(saved, photo, loaded) {
     // A mosaic saved before there was a choice was even, so it comes back just as it was.
     focus: FOCUS_MODES.includes(s.focus) ? s.focus : "even",
     borderStyle: s.borderStyle, borderMm: s.borderMm, caption: s.caption, fair: s.fair,
+    // Nothing about walls in a save from before there were any: one frame, as it was.
+    ...savedWall(s),
   });
+  fillWallFields();
   els.presetSelect.value = s.preset;
   els.orientationSelect.value = s.orientation;
   els.customW.value = s.custom.w;
   els.customH.value = s.custom.h;
   els.customUnit.value = s.custom.unit;
   els.customDpi.value = s.custom.dpi;
-  els.detailRange.value = s.detail;
   els.blendRange.value = s.blend;
   els.tintRange.value = s.tint;
   els.borderSelect.value = s.borderStyle;
@@ -1924,7 +2117,7 @@ function wireRange(input, key, onChange) {
 // --- Explorable file -------------------------------------------------------
 /** The mosaic on screen, as the explorable file is packed from it. */
 function exploreScene() {
-  const caption = state.borderStyle === "caption" ? state.caption.trim() : "";
+  const caption = captionText();
   return {
     title: exploreTitle(caption),
     caption,
@@ -1997,6 +2190,32 @@ function wireUi() {
     state.cropMoved = false;
     applySize(before);
   });
+  for (const kind of ["one", "wall"]) {
+    els[`kind-${kind}`].addEventListener("change", () => {
+      const before = currentSolveKey();
+      state.wallOn = kind === "wall";
+      fillWallFields(); // drops anything half typed
+      state.crop = CENTRED;
+      state.cropMoved = false;
+      applySize(before);
+    });
+  }
+  for (const id of ["wallLayout", "wallPanel", "wallTurn"]) {
+    els[id].addEventListener("change", () => {
+      const before = currentSolveKey();
+      state.wallDetail = null; // another size wants another number of tiles
+      state.crop = CENTRED;
+      state.cropMoved = false;
+      applySize(before);
+    });
+  }
+  for (const id of ["wallGap", "wallEdge"]) els[id].addEventListener("change", () => applySize());
+  els.wallFormat.addEventListener("change", () => {
+    updateControlLabels();
+    dropWallFiles();
+  });
+  els.wallBleed.addEventListener("change", dropWallFiles);
+
   for (const el of [els.customW, els.customH, els.customUnit, els.customDpi]) el.addEventListener("change", () => applySize());
 
   els.borderSelect.addEventListener("change", () => {
@@ -2014,7 +2233,12 @@ function wireUi() {
     renderPreview();
   });
 
-  wireRange(els.detailRange, "detail", () => scheduleSolve(180));
+  els.detailRange.addEventListener("input", () => {
+    state[state.wall ? "wallDetail" : "detail"] = Number(els.detailRange.value);
+    updateControlLabels();
+    invalidateOutputs();
+    scheduleSolve(180);
+  });
   for (const mode of FOCUS_MODES) {
     els[`focus-${mode}`].addEventListener("change", () => {
       state.focus = mode;
@@ -2076,6 +2300,9 @@ function fillPresets() {
   }
   els.presetSelect.append(new Option("Custom size…", "custom"));
   els.presetSelect.value = state.preset;
+  for (const l of LAYOUTS) els.wallLayout.append(new Option(l.label, l.id));
+  for (const p of PANEL_SIZES) els.wallPanel.append(new Option(p.label, p.id));
+  fillWallFields();
 }
 
 if (typeof Worker === "function" && typeof createImageBitmap === "function" && typeof AbortSignal.timeout === "function") {

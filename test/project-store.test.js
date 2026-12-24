@@ -165,3 +165,13 @@ test("a full or refused store rejects and leaves the last save as it was", async
   assert.equal((await store.peek()).savedAt, 1);
   await assert.rejects(createProjectStore(null).peek(), /no storage/);
 });
+
+test("a wall piece's set-up is saved with the rest, and a save without one still opens", () => {
+  const before = project();
+  before.settings = { ...settings, wallOn: true, wallChoice: { layout: "3x3", panel: "50x70", turn: "auto", gapCm: 2, edgeCm: 1.5 }, wallDetail: 60 };
+  const { record, blobs } = serialise(before, { now: 1 });
+  assert.deepEqual(restore(structuredClone(record), blobs).settings, before.settings);
+  assert.equal(record.version, FORMAT, "older saves and pages are not shut out");
+  const old = serialise(project(), { now: 1 });
+  assert.equal(restore(old.record, old.blobs).settings.wallOn, undefined);
+});
