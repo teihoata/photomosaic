@@ -127,7 +127,10 @@ const TYPES = [
 ];
 
 /** @returns {{mimeType:string, ext:"mp4"|"webm"}|null} */
-export function chooseClipType(isSupported) {
-  const mimeType = typeof isSupported === "function" && TYPES.find((type) => isSupported(type));
+/** A 4K frame needs a higher H.264 level than the usual names allow. */
+const BIG_TYPES = ["video/mp4;codecs=avc1.640034", "video/mp4;codecs=avc1.640033", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+
+export function chooseClipType(isSupported, big = false) {
+  const mimeType = typeof isSupported === "function" && (big ? BIG_TYPES : TYPES).find((type) => isSupported(type));
   return mimeType ? { mimeType, ext: mimeType.startsWith("video/mp4") ? "mp4" : "webm" } : null;
 }

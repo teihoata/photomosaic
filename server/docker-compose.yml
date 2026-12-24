@@ -9,10 +9,23 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
+    mem_limit: 512m
     ports:
       - "8787:8787"
     environment:
       # Behind Cloudflare (including a Cloudflare Tunnel), rate limit by visitor.
       # Remove this line if visitors can reach the container directly.
       CLIENT_IP_HEADER: cf-connecting-ip
+      # Private gift links, off unless you set these (see README). The photos in
+      # them are stored on this machine until they expire.
+      GIFT_LINKS: ${GIFT_LINKS:-off}
+      GIFT_DIR: /data/gifts
+      GIFT_PAYMENTS: ${GIFT_PAYMENTS:-off}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+    volumes:
+      - gifts:/data/gifts
+
+volumes:
+  gifts:

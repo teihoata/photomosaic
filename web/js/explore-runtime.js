@@ -376,7 +376,8 @@ export function startExplorer(doc) {
   // --- Start ----------------------------------------------------------------
   $("title").textContent = data.caption.trim() || data.title;
   still.hidden = true;
-  $("note").hidden = true;
+  const note = $("note"); // a gift page has its own cover instead
+  if (note) note.hidden = true;
   doc.body.classList.add("live");
   for (const el of doc.querySelectorAll("header,#stage,footer")) el.hidden = false;
   if (!still.complete) still.addEventListener("load", redraw);

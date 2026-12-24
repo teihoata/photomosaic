@@ -183,7 +183,7 @@ const NOTE = "To zoom into the photos and play, open this file in a web browser 
  * The whole file. `still` (the finished page) shows even where scripts don't
  * run; `target` is the main photo, small, for finishing tiles when zoomed in.
  */
-export function buildHtml({ manifest, still, target, script }) {
+export function buildHtml({ manifest, still, target, script, gift }) {
   const data = JSON.stringify({ ...manifest, target }).replace(/</g, "\\u003c");
   const code = script.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
   const title = escapeText(manifest.title);
@@ -195,16 +195,16 @@ export function buildHtml({ manifest, still, target, script }) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>${title}</title>
-<style>${STYLE}</style>
+<style>${STYLE}${gift?.style ?? ""}</style>
 </head>
 <body>
-<p id="note" class="note">${NOTE}</p>
-<img id="still" src="${still}" alt="${title}">
+${gift ? gift.cover : `<p id="note" class="note">${NOTE}</p>`}
+<img id="still" src="${still}" alt="${title}"${gift ? " hidden" : ""}>
 ${BODY}
 <script type="application/json" id="data">${data}</script>
 <script>
 ${code}
-__explore_runtime_js.startExplorer(document);
+__explore_runtime_js.startExplorer(document);${gift ? "\n__gift_runtime_js.startGift(document);" : ""}
 </script>
 </body>
 </html>

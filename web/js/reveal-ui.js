@@ -14,9 +14,9 @@ import {
 const BACKDROP = "#141414";
 const SITE = "mosaic.marcusball.nz";
 
-export function clipSupport() {
+export function clipSupport(big = false) {
   if (typeof MediaRecorder !== "function" || typeof HTMLCanvasElement.prototype.captureStream !== "function") return null;
-  return chooseClipType(MediaRecorder.isTypeSupported?.bind(MediaRecorder));
+  return chooseClipType(MediaRecorder.isTypeSupported?.bind(MediaRecorder), big);
 }
 
 const release = (canvas) => {
@@ -105,7 +105,7 @@ async function buildAtlases(plan, scene, atlases, signal, onProgress) {
 }
 
 /** Draw every frame in turn and record them. A slow frame is waited for, never skipped. */
-async function record(canvas, type, total, draw, signal, onProgress) {
+async function record(canvas, type, total, draw, signal, onProgress, bitrate = 8_000_000) {
   draw(0);
   // Hand over each frame as it is drawn, where the browser allows, so none is missed.
   let stream = canvas.captureStream(0);
@@ -118,7 +118,7 @@ async function record(canvas, type, total, draw, signal, onProgress) {
   const chunks = [];
   let recorder = null;
   try {
-    recorder = new MediaRecorder(stream, { mimeType: type.mimeType, videoBitsPerSecond: 8_000_000 });
+    recorder = new MediaRecorder(stream, { mimeType: type.mimeType, videoBitsPerSecond: bitrate });
     let failed = null;
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.onerror = (e) => (failed = e.error || new Error("Recording failed."));
@@ -159,6 +159,7 @@ export function createRevealDialog(els, scene) {
   let job = null; // AbortController while a clip is being made
   let file = null;
   let url = "";
+  let scale = 1; // 2 makes a 4K clip
 
   const show = (part) => {
     for (const el of [els.revealSetup, els.revealWork, els.revealDone]) el.hidden = el !== part;
@@ -221,13 +222,15 @@ export function createRevealDialog(els, scene) {
     const controller = new AbortController();
     job = controller;
     const { signal } = controller;
-    const shape = SHAPES[els.revealShape.value];
+    // The camera is worked out at the usual size, so a 4K clip frames the same.
+    const base = SHAPES[els.revealShape.value];
+    const shape = { width: base.width * scale, height: base.height * scale };
     const marked = els.revealMark.checked;
     const total = frameCount(Number(els.revealLength.value));
     const scene = current;
     const { page, cols, rows } = scene;
-    const start = startView(page, cols, rows, usualCell(scene.tiling, cell), shape);
-    const end = endView(page, shape, marked ? MARK_STRIP : 0);
+    const start = startView(page, cols, rows, usualCell(scene.tiling, cell), base);
+    const end = endView(page, base, marked ? MARK_STRIP : 0);
     const atlases = new Map();
     const canvas = els.revealStage;
     const progress = (text, share) => {
@@ -245,15 +248,20 @@ export function createRevealDialog(els, scene) {
       await buildAtlases(levelPlan(page, cols, rows, start, end, shape), scene, atlases, signal, (n) => progress("Getting the tiles sharp…", n * 0.3));
       const draw = (i) => {
         drawView(ctx, shape, cameraAt(i, total, start, end), scene, atlases);
-        if (marked) drawMark(ctx, shape);
+        if (!marked) return;
+        ctx.save();
+        ctx.scale(scale, scale);
+        drawMark(ctx, base);
+        ctx.restore();
       };
-      const blob = await record(canvas, type, total, draw, signal, (n) => progress("Recording. Keep this page open…", 0.3 + n * 0.7));
-      file = new File([blob], `mosaic-reveal.${type.ext}`, { type: blob.type });
+      const blob = await record(canvas, (scale > 1 && clipSupport(true)) || type, total, draw, signal, (n) => progress("Recording. Keep this page open…", 0.3 + n * 0.7), 8_000_000 * scale * scale);
+      const ext = blob.type === "video/mp4" ? "mp4" : "webm";
+      file = new File([blob], `mosaic-reveal${scale > 1 ? "-4k" : ""}.${ext}`, { type: blob.type });
       url = URL.createObjectURL(blob);
       els.revealVideo.src = url;
       els.revealDownload.href = url;
       els.revealDownload.download = file.name;
-      els.revealMeta.textContent = `${type.ext.toUpperCase()} · ${shape.width} × ${shape.height} · ${(blob.size / 1048576).toFixed(1)} MB`;
+      els.revealMeta.textContent = `${ext.toUpperCase()} · ${shape.width} × ${shape.height} · ${(blob.size / 1048576).toFixed(1)} MB`;
       els.revealShare.hidden = !navigator.canShare?.({ files: [file] });
       show(els.revealDone);
     } catch (err) {
@@ -309,8 +317,9 @@ export function createRevealDialog(els, scene) {
 
   return {
     supported: Boolean(type),
-    open() {
+    open({ scale: wanted = 1 } = {}) {
       if (!type) return;
+      scale = wanted;
       current = scene();
       const { cols, rows, tiling } = current;
       const start = defaultCell(cols, rows);

@@ -25,6 +25,14 @@ Before you export you can:
 - **Make an explorable file:** one HTML file that opens in a browser with no internet. Pinch or scroll from the whole portrait down to single photos, tap a photo to see it, or play “find this photo”. Each photo is stored once, the dialog shows the estimated size for three qualities first, and the file is kept under 24 MB. **It contains the photos: anyone given the file can see them.** Photo names are left out. Some file and email previews (iPhone's Files among them) don't run scripts and show only the still picture.
 - **Make a reveal clip:** a 6 to 8 second video that starts on a handful of tiles and pulls back to the whole mosaic, in portrait, square or story shape. It is recorded on your device (MP4 where the browser can, otherwise WebM).
 
+### Give it as a present
+
+**Make it a gift** turns the finished mosaic into a wrapped present. Add their name, yours and a message, pin up to ten favourite photos with a short caption each, and pick the photo the reveal starts on. The person who gets it unwraps it, reads your words, sees your moments, watches the photos fly in as the picture pulls back from the one you chose, and ends on the explorable mosaic, with **Replay** and **Make one for someone**. It works on a phone. With reduced motion switched on, nothing flies or moves on by itself.
+
+- **The gift file (always available):** one HTML file made on your device, with no internet needed to open it. Nothing is uploaded. It lasts as long as the file is kept, and **anyone given it can see the photos**. Photo file names are left out. Like the explorable file, some file and email previews can't run it; it then says to open it in a browser.
+- **A card to wrap with it:** an A6 PDF, printed on one side, that folds in half to an A7 card. Paste the web address where the present can be opened to get a QR code (written in `web/js/qr.js`, no dependencies), or leave it empty for a card without one.
+- **A private link (only if the site switches it on):** see [Private gift links](#private-gift-links).
+
 ### For a printer or photo lab
 
 After **Make my mosaic**, choose **Print-shop PDF** to get:
@@ -89,6 +97,7 @@ Google's album pages can't be read by another website's JavaScript, so `server/`
 
 | Request | Answer |
 | --- | --- |
+| `GET /api/config` | `{}`, or what [private gift links](#private-gift-links) offer when on |
 | `GET /api/health` | `{"ok":true,"service":"mosaic-album-proxy"}` |
 | `GET /api/album?url=<link>&page=<token>` | Album title, photo ids and sizes, and the next page's token |
 | `GET /api/image/<id>?s=320` | One resized WebP (256, 320, 400, 640 or 800 px on the long edge) |
@@ -140,6 +149,41 @@ npx wrangler deploy --config server/wrangler.toml
 Set `albumApi` in `web/config.js` to the `https://….workers.dev` address it prints. The free plan's daily request limit applies, and each photo is one request.
 
 After updating a site behind Cloudflare, purge its cache so visitors don't get new HTML with old scripts.
+
+## Private gift links
+
+**Off by default.** A site with links off shows nothing about them, runs no upload code and stores nothing. Start the Node server (or the Docker image) with `GIFT_LINKS=on` to offer them. The Cloudflare Worker doesn't support them.
+
+```bash
+GIFT_LINKS=on GIFT_DIR=./gift-data npm run web
+GIFT_LINKS=on docker compose -f server/docker-compose.yml up -d --build
+```
+
+What the maker and the server do:
+
+- Uploading needs its own tick: it says the photos will be stored, until what date, and that anyone with the link can see them.
+- The link has a random 128-bit id. A separate delete key stays in the maker's browser, with a **delete link** they can keep elsewhere.
+- A present lasts **30 days**, stated on the page. Expired ones are deleted from disk when asked for and by an hourly sweep.
+- The browser sends the photos, words and layout, never a page. The server checks each field and builds the page itself, so nobody can host their own HTML on your site.
+- Pages are sent with `noindex`, `no-referrer`, `no-store` and a policy that lets them load nothing. No ids, names or captions are logged.
+- Limits: 30 MB a present, 6 uploads an hour and 120 page views a minute per visitor, and `GIFT_MAX_TOTAL_MB` (default 2000) in all.
+- Presents live in `GIFT_DIR` (the compose file uses a `gifts` volume). Back it up only if you mean to: a backup outlives the delete button.
+
+Behind nginx, proxy `/api/` **and** `/g/` to the container, with `access_log off;` on both (the addresses are the secret) and `client_max_body_size 30m;`. Check that any other proxy or tunnel in front doesn't log them.
+
+### Supporter extras (optional, off by default)
+
+A one-off NZ$9 unlock: keep that gift page for a year, and make a 4K reveal video. Everything else stays free. With `GIFT_PAYMENTS` unset, nothing about payment is shown. It needs `GIFT_LINKS=on`.
+
+| `GIFT_PAYMENTS` | What happens |
+| --- | --- |
+| unset or `off` | No payments, no payment code in the browser |
+| `pretend` | Clearly labelled pretend payments, no keys, for trying it out |
+| `stripe` | Stripe Checkout. Needs `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `PUBLIC_URL` (your site's address). Stays off if a key is missing |
+
+For Stripe, add a webhook for `https://<your site>/api/stripe/webhook` with the events `checkout.session.completed` and `checkout.session.async_payment_succeeded`. The signature is checked with `node:crypto`, and only a paid NZ$9 session unlocks. Stripe is given a random reference, not the gift's address. Never commit keys. If a payment arrives after the present was deleted, the log says `paid_but_gone`: refund it in Stripe.
+
+The video unlock is enforced in the browser only: someone who edits the code can make a 4K clip without paying. The year's storage is enforced by the server. 4K needs a device that can record that size, and is slow on older ones. Before taking real money, try it with Stripe test keys, and sort out your terms and refunds.
 
 ### Google Photos Picker API
 
@@ -257,6 +301,8 @@ npm run add-text -- "A portrait in pictures"
 Creates a gallery-border version and a full-bleed bottom-caption version from `output/mosaic_40x50cm_300dpi.jpg` (or `.png` if present).
 
 ## Privacy
+
+In the browser, the explorable and gift files are made on your device. The one time photos are stored on a server is when a site has [private gift links](#private-gift-links) switched on and the maker ticks the box to upload a present.
 
 Do not commit `photos/`, `target/`, `output/` or `.cache/` — they contain personal images and generated likenesses. The repository's `.gitignore` excludes them and the optional import scripts never store credentials.
 
