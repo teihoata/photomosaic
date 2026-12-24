@@ -30,6 +30,8 @@ import { nextBestTile } from "./match.js";
 import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
 import { BUDGET, createProjectStore, serialise } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
+import { createExploreDialog } from "./explore-ui.js";
+import { exploreTitle } from "./explore-pack.js";
 import { artPdf, guidePdf, keyPdf, pdfNames, printDimensions } from "./print-pdf.js";
 import { FRAME_COLOURS, drawWall } from "./wall.js";
 
@@ -235,6 +237,7 @@ function refreshButtons() {
   els.exportBtn.disabled = busy || !state.sizeOk || !hasCurrentSolution();
   els.revealBtn.disabled = els.exportBtn.disabled;
   els.wallBtn.disabled = els.exportBtn.disabled;
+  els.exploreBtn.disabled = els.exportBtn.disabled;
   els.exportHint.hidden = !els.exportBtn.disabled || busy;
   els.exportHint.textContent = !state.sizeOk
     ? "Fix the custom size above first."
@@ -506,7 +509,9 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
       const decoded = await decodeImage(await item.load());
       try {
         const name = item.album ? "" : basename(item.path);
-        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i], name, album: Boolean(item.album) };
+        // The original, where it is a file still to hand, gives the explorable file sharper large copies.
+        const source = item.album ? null : item.load;
+        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i], name, album: Boolean(item.album), source };
       } finally {
         decoded.close();
       }
@@ -1916,6 +1921,32 @@ function wireRange(input, key, onChange) {
   });
 }
 
+// --- Explorable file -------------------------------------------------------
+/** The mosaic on screen, as the explorable file is packed from it. */
+function exploreScene() {
+  const caption = state.borderStyle === "caption" ? state.caption.trim() : "";
+  return {
+    title: exploreTitle(caption),
+    caption,
+    page: layout(),
+    tiling: state.solved.tiling,
+    assigned: state.solved.assigned.slice(),
+    tiles: state.tiles.slice(),
+    target: state.target,
+    crop: state.crop,
+    blend: state.blend,
+    tint: state.tint,
+  };
+}
+
+function wireExplore() {
+  const explore = createExploreDialog(els, exploreScene);
+  els.exploreBtn.addEventListener("click", () => {
+    if (isBusy() || !hasCurrentSolution()) return;
+    explore.open();
+  });
+}
+
 function wireUi() {
   wirePicker([els.targetBox], els.targetInput);
   wireFiles(els.targetInput, (items) => setTargetFile(items[0].file));
@@ -2022,6 +2053,7 @@ function wireUi() {
   wireSaved();
   wireReveal();
   wireWall();
+  wireExplore();
   els.pdfBtn.addEventListener("click", makePdfs);
   els.bleedCheck.addEventListener("change", clearPdfs);
   els.keyCheck.addEventListener("change", clearPdfs);

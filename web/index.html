@@ -246,6 +246,7 @@
           <button type="button" id="exportBtn" class="primary big" aria-describedby="exportHint" disabled>Make my mosaic</button>
           <button type="button" id="revealBtn" class="big" disabled>Make a reveal clip</button>
           <button type="button" id="wallBtn" class="big" disabled>See it framed on a wall</button>
+          <button type="button" id="exploreBtn" class="big" disabled>Make an explorable file</button>
         </div>
         <p id="exportHint" class="hint"></p>
         <p id="revealOff" class="hint" hidden>This browser can't record video, so reveal clips aren't offered here.</p>
@@ -287,6 +288,7 @@
         <tr><th scope="row">Google Photos links</th><td>The link goes to this site's small relay, which asks Google for the album and passes small copies of its photos to your browser. The relay doesn't save or log the link or the photos. Google sees requests from the relay, not from you.</td></tr>
         <tr><th scope="row">Who can open a shared link</th><td>Anyone who has it. You can turn off link sharing in Google Photos as soon as your photos have loaded here.</td></tr>
         <tr><th scope="row">Accounts and tracking</th><td>There's no sign-in, and this page contains no ads or tracking code.</td></tr>
+        <tr><th scope="row">Explorable file</th><td>It is made on your device and holds copies of the photos in your mosaic. Anyone you give it to can see them. It asks nothing of the internet when opened.</td></tr>
         <tr><th scope="row">Saved work</th><td>Your latest mosaic is saved in this browser, on this device only, so you can carry on later: the main photo, small copies of the tile photos, the album link and your settings. <b>Forget this mosaic</b> deletes it. On a shared computer, use it before you leave.</td></tr>
       </tbody>
     </table>
@@ -319,6 +321,37 @@
         <label class="check" for="wallMat"><input type="checkbox" id="wallMat" checked><span>With a mat</span></label>
       </div>
       <p id="wallMeta" class="sub"></p>
+    </div>
+  </dialog>
+  <dialog id="exploreDialog" class="tile-card reveal" aria-labelledby="explore-h">
+    <div class="tile-card-body">
+      <div class="reveal-head">
+        <h2 id="explore-h">Explorable mosaic</h2>
+        <button type="button" id="exploreCloseBtn" class="small ghost">Close</button>
+      </div>
+      <p class="sub">One file your family can open, with no internet: zoom from the whole picture into single photos, and play “find this photo”. It keeps your border and caption.</p>
+      <p class="warning"><b>This file contains your family's photos.</b> Anyone who is given the file, or has it forwarded to them, can see them all. Nothing is uploaded: it is made on this device.</p>
+      <p id="exploreError" class="error" role="alert" hidden></p>
+      <div id="exploreSetup">
+        <label for="exploreQuality">Photo quality</label>
+        <select id="exploreQuality"></select>
+        <p id="exploreSize" class="sub" role="status"></p>
+        <div class="btns"><button type="button" id="exploreMakeBtn" class="primary">Make the file</button></div>
+      </div>
+      <div id="exploreWork" class="progress-wrap" hidden>
+        <div class="progress-row"><span id="exploreStatus" role="status"></span><button type="button" id="exploreCancelBtn" class="linkbtn">Cancel</button></div>
+        <progress id="exploreProgress" max="100" value="0" aria-labelledby="exploreStatus"></progress>
+      </div>
+      <div id="exploreDone" hidden>
+        <p id="exploreMeta" class="sub"></p>
+        <div class="btns">
+          <a id="exploreDownload" class="download primary">Download</a>
+          <button type="button" id="exploreShare" hidden>Share…</button>
+          <a id="exploreTry" class="download" target="_blank" rel="noopener">Try it here</a>
+          <button type="button" id="exploreAgainBtn" class="ghost">Make another</button>
+        </div>
+        <p class="sub">It opens in a web browser. Some phone file and email previews, iPhone's among them, may only show the still picture.</p>
+      </div>
     </div>
   </dialog>
   <dialog id="revealDialog" class="tile-card reveal" aria-labelledby="reveal-h">
