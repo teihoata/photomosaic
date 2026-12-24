@@ -87,7 +87,8 @@ export function restore(record, blobs) {
   const photo = blobs.get(record.target.key);
   if (!photo) return null;
   const tiles = record.tiles.filter((t) => blobs.has(t.key)).map(({ key, ...tile }) => ({ ...tile, key, blob: blobs.get(key) }));
-  if (!tiles.length) return null;
+  // A Build it pattern needs only the main photo; a mosaic is nothing without its tiles.
+  if (!tiles.length && !record.settings.build?.on) return null;
   const index = new Map(tiles.map((t, i) => [t.key, i]));
   let solved = null;
   const s = record.solved;
@@ -174,7 +175,7 @@ export function createProjectStore(idb = globalThis.indexedDB) {
       });
       const { record } = out;
       if (!record) return null;
-      if (usable(record)) return { savedAt: record.savedAt, isDemo: record.isDemo, photos: record.tiles.length };
+      if (usable(record)) return { savedAt: record.savedAt, isDemo: record.isDemo, photos: record.tiles.length, ...(record.settings.build?.on ? { building: true } : {}) };
       // An older or broken save goes; a newer one belongs to a newer page.
       if (!(record.version > FORMAT)) await forget();
       return null;

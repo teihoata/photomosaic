@@ -114,6 +114,7 @@ export class Content {
   ops = [];
   images = new Map();
   fonts = false;
+  opacities = new Set();
 
   raw(op) {
     this.ops.push(op);
@@ -130,6 +131,11 @@ export class Content {
   }
   stroke(gray, width) {
     return this.raw(`${num(gray)} G ${num(width)} w`);
+  }
+  /** How solid fills are from here on, 0 to 1. */
+  opacity(value) {
+    this.opacities.add(value);
+    return this.raw(`/G${Math.round(value * 100)} gs`);
   }
   rect(x, y, w, h, op = "f") {
     return this.raw(`${nums([x, y, w, h])} re ${op}`);
@@ -224,6 +230,7 @@ export function createPdf({ title, author = "Mosaic", subject = "", date = new D
       const contentId = stream("", ops);
       const resources = [];
       if (content.images.size) resources.push(`/XObject << ${[...content.images.values()].map((i) => `/${i.name} ${i.id} 0 R`).join(" ")} >>`);
+      if (content.opacities.size) resources.push(`/ExtGState << ${[...content.opacities].map((v) => `/G${Math.round(v * 100)} << /ca ${num(v)} >>`).join(" ")} >>`);
       if (content.fonts) resources.push(`/Font ${fontResources()}`);
       const media = [0, 0, width, height];
       pages.push(
