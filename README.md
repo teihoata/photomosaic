@@ -37,7 +37,7 @@ At step 1 choose **Shape** instead of **Portrait**. The mosaic is then a big “
 - **A main photo inside** (optional): the tiles form that photo, cut to the shape.
 - **Favourite photos:** tap up to 8 and they get the most visible spots, larger where the print allows. No photo sits next to itself, unless the library is too small to avoid it.
 
-Print sizes, the print-shop PDF, wall pieces, the explorable file, the reveal clip and the gift work as they do for a portrait. **Match my shape** turns the frame to suit it. A wall piece's layout isn't chosen for you: a wide word suits **3 in a row**, while a heart suits a single row or square grid less well than one frame would, and can leave side panels blank.
+Print sizes, the print-shop PDF, wall pieces, the explorable file, the reveal clip and the gift work as they do for a portrait. **Match my shape** turns the frame to suit it. A wall piece keeps the shape whole across the frames, so pick a layout that suits it: a wide word suits **3 in a row**, while a tall shape on three frames side by side leaves the outer ones blank.
 
 The font outlines are stored as path data in `web/js/fonts/` (SIL Open Font License, see `web/js/fonts/OFL.txt`). `web/js/shape.js` lays the tiles out and `web/js/shape-paint.js` cuts and colours them, the same way in the browser, the files it makes and the command line.
 
