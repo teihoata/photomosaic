@@ -149,3 +149,86 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
     await new Promise((r) => server.close(r));
   }
 });
+
+/** Run `work` on a fresh page of the studio, and fail on any error the page reports. */
+async function onPage(work) {
+  const server = createServer({ staticDir: "web" });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await work(page);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+}
+const skip = !chromium && "Playwright isn't installed";
+const partNames = (page) => page.locator("#buildList .part-name").allTextContents();
+
+test("a replaced main photo is the one saved, even with Shape chosen for the mosaic", { skip, timeout: 60000 }, () => onPage(async (page) => {
+  const add = async (name, left, right) => {
+    const png = await page.evaluate(([a, b]) => {
+      const c = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
+      const g = c.getContext("2d");
+      g.fillStyle = a;
+      g.fillRect(0, 0, 150, 200);
+      g.fillStyle = b;
+      g.fillRect(150, 0, 150, 200);
+      return c.toDataURL("image/png").split(",")[1];
+    }, [left, right]);
+    await page.setInputFiles("#targetInput", { name, mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.waitForFunction((n) => document.querySelector("#targetName").textContent === n && document.querySelector("#buildStatus").textContent.startsWith("Pattern ready") && !document.querySelector("#buildMakeBtn").disabled, name);
+  };
+  await page.locator("label[for=start-shape]").click();
+  await page.locator("label[for=make-build]").click();
+  await add("a.png", "#b91f2b", "#1f7a55");
+  await page.waitForFunction(() => /Saved on this device/.test(document.querySelector("#savedText").textContent));
+  await page.waitForTimeout(3000); // well past the save delay
+  await add("b.png", "#2467b8", "#f2b81f");
+  await page.waitForFunction(() => [...document.querySelectorAll("#buildList .part-name")].some((e) => e.textContent.startsWith("Cobalt")));
+  const before = await partNames(page);
+  await page.waitForTimeout(4000);
+  await page.reload();
+  await page.click("#resumeBtn");
+  await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.startsWith("Pattern ready"));
+  assert.equal(await page.textContent("#targetName"), "b.png");
+  assert.deepEqual(await partNames(page), before);
+}));
+
+test("Make waits for the newest choices, so the pack always matches the screen", { skip, timeout: 120000 }, () => onPage(async (page) => {
+  await page.locator("label[for=make-build]").click();
+  await page.click("#demoBtn");
+  await page.locator("label[for=craft-dots]").click();
+  await page.fill("#buildAcross", "10");
+  await page.fill("#buildDown", "10");
+  await page.locator("#buildDown").press("Tab");
+  await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.startsWith("Pattern ready: 160,000 dots"), null, { timeout: 30000 });
+  // The wait before Make: past the slider's short delay, then inside it.
+  for (const wait of [90, 0]) {
+    await page.evaluate(async (ms) => {
+      const slider = document.querySelector("#buildColours");
+      const set = (n) => {
+        slider.value = n;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      set(40);
+      await new Promise((r) => setTimeout(r, 90));
+      set(8);
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      document.querySelector("#buildMakeBtn").click();
+    }, wait);
+    await page.waitForFunction(() => document.querySelectorAll("#buildList li").length <= 8, null, { timeout: 15000 });
+    await page.click("#buildMakeBtn");
+    await page.waitForSelector("#buildLinks a", { timeout: 60000 });
+    const csv = await page.evaluate(async () => (await fetch(document.querySelectorAll("#buildLinks a")[1].href)).text());
+    const listed = csv.trimEnd().split("\r\n").slice(1, -1).map((l) => l.split(",")[1]);
+    assert.deepEqual(listed, await partNames(page), `after waiting ${wait} ms`);
+    assert.ok(listed.length <= 8);
+  }
+}));

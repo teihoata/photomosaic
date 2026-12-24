@@ -2184,7 +2184,8 @@ function saveSignature() {
   if (build.on ? !build.pattern : !state.target || !state.tiles.length) return "";
   if (isBusy() || state.solveActive || state.cropMoved) return "";
   const solved = hasCurrentSolution() ? state.solved.id : 0;
-  return JSON.stringify([settings(), state.targetVersion, state.tileVersion, solved, state.album?.link, state.isDemo]);
+  // The photo by its own key: with Shape on, a new one leaves targetVersion alone.
+  return JSON.stringify([settings(), state.photo?.key, state.targetVersion, state.tileVersion, solved, state.album?.link, state.isDemo]);
 }
 
 /** Save a moment after the last change. */

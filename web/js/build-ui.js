@@ -42,12 +42,18 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
   let urls = [];
   let readKey = ""; // which photo, crop and size the worker has read
   let photoVersion = 0;
+  let wanted = 0; // goes up with every change that needs a new pattern
+  let made = 0; // the change the pattern on screen has caught up with
+
+  /** The pattern matches every choice on screen, and the worker is free for the pack. */
+  const ready = () => Boolean(pattern && getPhoto() && !planError && made === wanted && !timer && !running && !waiting);
 
   const craft = () => CRAFTS[choice.craft];
   const own = () => (edits[choice.craft] ??= freshEdits());
   const price = () => prices[choice.craft] ?? craft().price;
 
-  // --- Worker: one job at a time, and only the newest waits ----------------
+  // --- Worker: one job at a time, and only the newest pattern waits. A pack is
+  // only sent while nothing else is going, so the two never push each other out.
   let worker = null;
   let running = null;
   let waiting = null;
@@ -86,6 +92,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       waiting = null;
       send(next);
     }
+    showFacts();
   }
 
   /** The photo as cropped, drawn small, as plain pixels. */
@@ -104,10 +111,12 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     clearTimeout(timer);
     timer = 0;
     if (!on || !getPhoto() || planError) return;
-    const wanted = plan;
+    const asked = plan;
     const at = photoVersion;
+    let version;
     send({
       make() {
+        version = wanted;
         const photo = getPhoto();
         const message = { type: "pattern", choice: { ...choice, locked: own().locked } };
         const key = [photoVersion, plan.cols, plan.rows, crop.cx, crop.cy, crop.zoom].join("|");
@@ -123,17 +132,20 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       done({ cells, error }) {
         if (error) return say(error);
         // The photo or size moved on while this was being made.
-        if (at !== photoVersion || wanted.craft !== plan.craft || cells.length !== plan.pieces || wanted.cols !== plan.cols) return;
+        if (at !== photoVersion || asked.craft !== plan.craft || cells.length !== plan.pieces || asked.cols !== plan.cols) return;
         raw = cells;
+        made = version;
         settle();
       },
     });
   }
 
   function makeSoon(delay = 60) {
+    wanted++;
     dropFiles();
     clearTimeout(timer);
     timer = setTimeout(make, delay);
+    showFacts();
   }
 
   /** Merges are applied here, so they show at once. */
@@ -275,10 +287,10 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     els.buildTotal.textContent = planError ? "" : `${cmSize(plan.widthCm)} × ${cmSize(plan.heightCm)} cm · ${whole(plan.pieces)} ${c.pieces} · ${plan.boards} ${plan.boards === 1 ? c.board : c.boards}`;
     els.buildMeta.textContent = planError ? "" : `${plan.cols} × ${plan.rows} ${c.pieces}`;
     els.buildCaption.innerHTML = `<i>Your pattern</i>, in ${c.label.toLowerCase()}.`;
-    const ready = Boolean(pattern && getPhoto() && !planError);
-    els.buildMakeBtn.disabled = !ready;
-    els.buildMakeHint.textContent = ready ? `A ${packPages(pattern)}-page PDF to print on A4, a parts list for a spreadsheet, and a picture of the finished piece.` : "Choose your main photo first.";
-    if (!ready) {
+    const shown = Boolean(pattern && getPhoto() && !planError);
+    els.buildMakeBtn.disabled = !ready();
+    els.buildMakeHint.textContent = shown ? `A ${packPages(pattern)}-page PDF to print on A4, a parts list for a spreadsheet, and a picture of the finished piece.` : "Choose your main photo first.";
+    if (!shown) {
       els.buildCost.textContent = "";
       return;
     }
@@ -367,19 +379,17 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
   }
 
   function makePack() {
-    if (!pattern) return;
+    if (!ready()) return;
     dropFiles();
     const making = pattern;
     const title = els.buildTitle.value.trim() || "My pattern";
     const cost = price();
-    els.buildMakeBtn.disabled = true;
     els.buildProgress.hidden = false;
     els.buildProgress.value = 0;
     send({
       make: () => ({ message: { type: "pack", pattern: making, title, price: cost } }),
       onProgress: (share) => (els.buildProgress.value = share * 100),
       done({ pdf, picture, error }) {
-        showFacts();
         els.buildProgress.hidden = true;
         if (error) return say(error);
         // Changed while it was being made: those files would be wrong.
@@ -396,6 +406,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
         say("Your instruction pack is ready.");
       },
     });
+    showFacts();
   }
 
   // --- Choices ----------------------------------------------------------------
