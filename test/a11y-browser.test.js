@@ -127,6 +127,8 @@ test("focus stays put through working, dialogs and lists, and results are said",
     await press(page, "#make-build", "Space");
     await page.waitForSelector("#buildList button");
     assert.match(await page.locator("#buildList button").first().getAttribute("aria-label"), /, symbol .+ with spare$/);
+    await press(page, "#buildCanvas");
+    assert.match(await page.locator("#buildStatus").textContent(), /symbol .+ row \d+, column \d+/);
     await press(page, "#buildList button");
     await press(page, "#partMergeBtn");
     await press(page, "#buildUndoBtn");

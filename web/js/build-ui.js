@@ -239,7 +239,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       ctx.lineTo(W, y);
     }
     ctx.stroke();
-    canvas.setAttribute("aria-label", `Pattern preview, ${cols} by ${rows} ${craft().pieces}. Plus and minus zoom, arrow keys move.`);
+    canvas.setAttribute("aria-label", `Pattern preview, ${cols} by ${rows} ${craft().pieces}. Plus and minus zoom, arrow keys move, Enter names the middle piece.`);
   }
 
   const shape = () => [getPhoto().width, getPhoto().height, plan.cols / plan.rows];
@@ -530,6 +530,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       } else if (e.key === "+" || e.key === "=") zoom(1.3);
       else if (e.key === "-") zoom(1 / 1.3);
       else if (e.key === "0") fit();
+      else if (e.key === "Enter" || e.key === " ") tap(0.5, 0.5); // the piece in the middle
       else return;
       e.preventDefault();
     });
