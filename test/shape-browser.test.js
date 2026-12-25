@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { skip, LIMIT, withStudio } from "./browser.js";
+import { skip, LIMIT, withStudio, openStudio } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 
@@ -21,7 +21,7 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 480_000 }
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       step(`${name}: opening the page`);
-      await page.goto(origin);
+      if (await openStudio(page, origin)) errors.length = 0;
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${name}-${label}.png`), ...options });
       await shot("start");
 

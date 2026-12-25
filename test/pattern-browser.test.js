@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { skip, LIMIT, waitForSave, withStudio } from "./browser.js";
+import { skip, LIMIT, waitForSave, withStudio, openStudio } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 
@@ -23,7 +23,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       page.on("request", (r) => !r.url().startsWith(origin) && !/^(blob|data):/.test(r.url()) && outside.push(r.url()));
       step(`${name}: opening the page`);
-      await page.goto(origin);
+      if (await openStudio(page, origin)) errors.length = 0;
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `build-${name}-${label}.png`), ...options });
       const total = () => page.$$eval("#buildList .part-count:not(.part-get)", (all) => all.reduce((n, e) => n + Number(e.textContent.replace(/\D/g, "")), 0));
       const ready = (pieces) => page.waitForFunction((t) => document.querySelector("#buildStatus").textContent.startsWith(`Pattern ready: ${t}`), pieces);
@@ -144,7 +144,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.includes(" beads in "));
       const before = await page.textContent("#buildTotal");
       await waitForSave(page, { photo: "own.png", craft: "beads" }); // the last change is saved a moment later
-      await page.reload();
+      if (await openStudio(page)) errors.length = 0;
       await page.waitForSelector("#resumeBar:not([hidden])");
       assert.match(await page.textContent("#resumeText"), /your pattern/);
       await page.click("#resumeBtn");
@@ -169,7 +169,8 @@ const onPage = (work) => (t) =>
     page.setDefaultTimeout(LIMIT);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(origin);
+    step("opening the page");
+    if (await openStudio(page, origin)) errors.length = 0;
     await work(page, step);
     assert.deepEqual(errors, []);
   });
@@ -201,7 +202,7 @@ test("a replaced main photo is the one saved, even with Shape chosen for the mos
   const before = await partNames(page);
   await waitForSave(page, { photo: "b.png" });
   step("carrying on");
-  await page.reload();
+  await openStudio(page);
   await page.click("#resumeBtn");
   await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.startsWith("Pattern ready"));
   assert.equal(await page.textContent("#targetName"), "b.png");
@@ -249,6 +250,6 @@ test("after a reload the controls show what the page is really set to", { skip, 
   await page.fill("#shapeText", "77");
   assert.notDeepEqual(await shown(), fresh);
   // Firefox restores form controls on a reload unless told not to.
-  await page.reload();
+  await openStudio(page);
   assert.deepEqual(await shown(), fresh);
 }));

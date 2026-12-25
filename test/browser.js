@@ -84,3 +84,23 @@ export async function waitForSave(page, want) {
     await page.waitForTimeout(250);
   }
 }
+
+/**
+ * Load (or reload) the studio and make sure its script ran. Chromium drops
+ * requests with ERR_NETWORK_CHANGED when the machine's network changes (another
+ * program starting a container, say): the page then never starts, and nothing
+ * on it answers. That one failure is tried again; any other is reported.
+ */
+export async function openStudio(page, url) {
+  for (let go = 1; ; go++) {
+    let dropped = false;
+    const watch = (r) => (dropped ||= /ERR_NETWORK_CHANGED/.test(r.failure()?.errorText));
+    page.on("requestfailed", watch);
+    if (url) await page.goto(url);
+    else await page.reload();
+    const started = await page.evaluate(() => document.querySelector("#unsupported").hidden);
+    page.off("requestfailed", watch);
+    if (started) return dropped;
+    if (!dropped || go === 3) throw new Error("the studio's script didn't start");
+  }
+}
