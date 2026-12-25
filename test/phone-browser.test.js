@@ -25,8 +25,7 @@ test("the main path works at phone size, by touch", { skip, timeout: 600_000 }, 
   const context = await browser.newContext(phone);
   context.setDefaultTimeout(LIMIT);
   const page = await context.newPage();
-  // The canvas limit set further down is reported to the console, as it should be.
-  const errors = watchErrors(page, /ERR_NETWORK_CHANGED|CanvasTooLargeError|an image that large/);
+  const errors = watchErrors(page);
   const outside = [];
   page.on("request", (r) => !r.url().startsWith(origin) && !/^(blob|data):/.test(r.url()) && outside.push(r.url()));
 
@@ -134,6 +133,7 @@ test("the main path works at phone size, by touch", { skip, timeout: 600_000 }, 
   assert.equal((await fs.promises.readFile(await save("#pdfLinks a >> nth=0"))).subarray(0, 5).toString(), "%PDF-");
 
   step("exporting within an iPhone's canvas limit");
+  assert.deepEqual(errors, []);
   await page.evaluate((max) => (window.MOSAIC_CONFIG = { ...window.MOSAIC_CONFIG, maxCanvasPixels: max }), PHONE_CANVAS_PIXELS);
   await page.fill("#captionInput", `${CAPTION}!`); // the old files no longer match
   await ready();
@@ -144,6 +144,10 @@ test("the main path works at phone size, by touch", { skip, timeout: 600_000 }, 
   await tap("#fitDpiBtn");
   await page.waitForSelector("#outputs a.download.primary");
   await fits("lower DPI");
+  // The refused size is reported to the console, once. Firefox says only "Error".
+  const refused = errors.splice(0);
+  assert.equal(refused.length, 1, refused.join("\n"));
+  assert.match(refused[0], /^Error$|CanvasTooLargeError|an image that large/);
 
   step("the explorable file");
   await tap("#exploreBtn");
