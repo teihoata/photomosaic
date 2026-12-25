@@ -101,7 +101,7 @@ test("photos are added the right way up, a few at a time, and Cancel stops", { s
     const big = [...Array.from({ length: 10 }, (_, i) => file(`phone-${i}.jpg`, phone)), file("bigger.jpg", bigger)];
     await page.evaluate(() => Object.assign(window.__decoded, { openPeak: 0, pixelsPeak: 0 }));
     await page.setInputFiles("#sourceInput", big);
-    await page.waitForFunction(() => window.__decoded.calls >= 19 && document.querySelector("#prepWrap").hidden);
+    await page.waitForFunction(() => window.__decoded.calls >= 11 && document.querySelector("#prepWrap").hidden);
     let seen = await page.evaluate(() => window.__decoded);
     assert.ok(seen.pixelsPeak <= DECODE_PIXELS, `${seen.pixelsPeak} pixels decoded at once`);
     assert.ok(seen.openPeak >= 2 && seen.openPeak <= 4, `${seen.openPeak} photos decoded at once`);

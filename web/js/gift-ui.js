@@ -161,7 +161,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const stored = [];
     const started = performance.now();
     for (const [n, tile] of tiles.entries()) {
-      controller.signal.throwIfAborted(); // Cancel answers after this photo, not ten on
+      signal.throwIfAborted(); // Cancel answers after this photo, not ten on
       const photo = { thumb: await dataUri(await shrink(tile.blob, plan.side, plan.q)) };
       if (featured.has(n)) {
         try {
