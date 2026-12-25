@@ -2,6 +2,7 @@
  * The reveal clip dialog: pick a starting tile, render the pull-back onto a
  * canvas frame by frame, record it, and offer the file. All on this device.
  */
+import { announcer } from "./a11y.js";
 import { closeIfPossible, makeCanvas, yieldToBrowser } from "./imaging.js";
 import { MONO_FONT, drawCaption, whenFontReady } from "./layout.js";
 import { hitTile, nearestShown, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
@@ -154,6 +155,7 @@ async function record(canvas, type, total, draw, signal, onProgress, bitrate = 8
  */
 export function createRevealDialog(els, scene) {
   const type = clipSupport();
+  const announce = announcer(els.revealDialog);
   let current = null;
   let cell = 0;
   let job = null; // AbortController while a clip is being made
@@ -222,6 +224,8 @@ export function createRevealDialog(els, scene) {
     } while (current.hidden?.[next]);
     cell = next;
     drawPicker();
+    const at = usualCell(current.tiling, cell);
+    announce(`Row ${Math.floor(at / current.cols) + 1}, column ${(at % current.cols) + 1}`);
   }
 
   async function make() {
@@ -241,6 +245,7 @@ export function createRevealDialog(els, scene) {
     const atlases = new Map();
     const canvas = els.revealStage;
     const progress = (text, share) => {
+      announce(text);
       els.revealStatus.textContent = text;
       els.revealProgress.value = share * 100;
     };
@@ -275,6 +280,7 @@ export function createRevealDialog(els, scene) {
       els.revealMeta.textContent = `${ext.toUpperCase()} · ${shape.width} × ${shape.height} · ${(blob.size / 1048576).toFixed(1)} MB`;
       els.revealShare.hidden = !navigator.canShare?.({ files: [file] });
       show(els.revealDone);
+      announce(els.revealMeta.textContent);
     } catch (err) {
       if (!signal.aborted) {
         console.error(err);

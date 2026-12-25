@@ -239,7 +239,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       ctx.lineTo(W, y);
     }
     ctx.stroke();
-    canvas.setAttribute("aria-label", `Pattern preview, ${cols} by ${rows} ${craft().pieces}. Plus and minus zoom, arrow keys move.`);
+    canvas.setAttribute("aria-label", `Pattern preview, ${cols} by ${rows} ${craft().pieces}. Plus and minus zoom, arrow keys move, Enter names the middle piece.`);
   }
 
   const shape = () => [getPhoto().width, getPhoto().height, plan.cols / plan.rows];
@@ -340,6 +340,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
         get.className = "part-count part-get";
         get.textContent = whole(c.spare);
         btn.append(swatch, name, count, get);
+        btn.setAttribute("aria-label", `${c.name}${locked.includes(c.name) ? ", locked" : ""}, symbol ${c.symbol}, ${whole(c.count)} ${craft().pieces}, ${whole(c.spare)} with spare`);
         li.append(btn);
         if (c.index === picked) li.append(els.partEdit);
         return li;
@@ -386,6 +387,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     const cost = price();
     els.buildProgress.hidden = false;
     els.buildProgress.value = 0;
+    say("Making the instruction pack…");
     send({
       make: () => ({ message: { type: "pack", pattern: making, title, price: cost } }),
       onProgress: (share) => (els.buildProgress.value = share * 100),
@@ -503,9 +505,11 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     });
     els.partMergeBtn.addEventListener("click", merge);
     els.buildUndoBtn.addEventListener("click", () => {
-      own().merges.pop();
+      const { from } = own().merges.pop();
       dropFiles();
       settle();
+      const back = pattern.colours.find((c) => c.name === from);
+      if (els.buildUndoBtn.hidden && back) els.buildList.querySelector(`[data-index="${back.index}"]`)?.focus({ preventScroll: true });
     });
     els.buildMakeBtn.addEventListener("click", makePack);
     els.buildMoveBtn.addEventListener("click", () => {
@@ -526,6 +530,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
       } else if (e.key === "+" || e.key === "=") zoom(1.3);
       else if (e.key === "-") zoom(1 / 1.3);
       else if (e.key === "0") fit();
+      else if (e.key === "Enter" || e.key === " ") tap(0.5, 0.5); // the piece in the middle
       else return;
       e.preventDefault();
     });

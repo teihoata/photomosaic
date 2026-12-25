@@ -3,6 +3,7 @@
  * this tab, and files from this device never leave it. Only the optional Google
  * Photos album import uses the network (see album.js).
  */
+import { announcer, keepFocus } from "./a11y.js";
 import { SIG_LENGTH, SIG_SIDE, cellSignatures } from "./signature.js";
 import { PROBE, detectFaces, facesInCrop, scoreDetail } from "./detail-map.js";
 import {
@@ -57,6 +58,7 @@ const NO_PHOTO = "shape-none";
 
 const els = {};
 for (const el of document.querySelectorAll("[id]")) els[el.id] = el;
+let announce = () => {};
 
 const state = {
   target: null, // what the tiles are matched and finished against: see syncTarget()
@@ -394,6 +396,13 @@ function updateFavourites() {
   els.favMore.hidden = state.tiles.length <= favouritesShown;
 }
 
+/** Redrawing the grid must not lose the keyboard's place in it. */
+function refreshFavourites() {
+  const at = document.activeElement?.closest?.("#favGrid button")?.dataset.n;
+  updateFavourites();
+  if (at !== undefined) els.favGrid.children[at]?.focus({ preventScroll: true });
+}
+
 function toggleFavourite(tile) {
   if (isBusy() || !tile) return;
   const before = currentSolveKey();
@@ -401,7 +410,7 @@ function toggleFavourite(tile) {
   if (at >= 0) state.favourites.splice(at, 1);
   else if (state.favourites.length < MAX_FAVOURITES) state.favourites.push(tile);
   else return;
-  updateFavourites();
+  refreshFavourites();
   invalidateOutputs();
   if (before !== currentSolveKey()) scheduleSolve(400);
 }
@@ -430,8 +439,10 @@ function wireShape() {
     if (button) toggleFavourite(state.tiles[button.dataset.n]);
   });
   els.favMore.addEventListener("click", () => {
+    const first = favouritesShown;
     favouritesShown += FAVOURITES_PAGE;
     updateFavourites();
+    if (els.favMore.hidden) els.favGrid.children[first]?.focus();
   });
   els.favTileBtn.addEventListener("click", () => {
     const tile = state.tiles[state.solved.assigned[state.cardCell]];
@@ -497,10 +508,11 @@ function showError(el, message) {
 
 /** Announced to screen readers, so only used for real changes, not ticks. */
 function setPreviewStatus(text) {
-  els.previewStatus.textContent = text;
+  if (els.previewStatus.textContent !== text) els.previewStatus.textContent = text;
 }
 
 function showPrep(message, pct = null) {
+  if (els.prepWrap.hidden) announce(message); // once, not on every photo
   els.prepWrap.hidden = false;
   els.prepStatus.textContent = message;
   if (pct === null) els.prepProgress.removeAttribute("value");
@@ -624,12 +636,13 @@ function updateWallNeeds() {
   const { needed, repeats, level } = photosNeeded(tiles, have);
   const about = `About ${num(Math.round(tiles / 100) * 100)} tiles show. For a good result, use ${num(needed)} photos or more.`;
   els.wallNeeds.className = `sub ${level}`;
-  els.wallNeeds.textContent =
+  const text =
     level === "good"
       ? about + (have ? ` You have ${num(have)}.` : "")
       : `${about} You have ${num(have)}, so each one repeats about ${num(repeats)} times${level === "poor" ? ", which will show" : ""}. Add photos, ${
           detailNow() > detailRange(wall).min ? "or choose fewer tiles (larger and a little softer)" : "or choose fewer or smaller panels"
         }.`;
+  if (els.wallNeeds.textContent !== text) els.wallNeeds.textContent = text; // said again only when it changes
   const mb = (wall.panels.reduce((n, p) => n + p.widthPx * p.heightPx, 0) * BYTES_PER_PIXEL) / 1024 / 1024;
   els.wallFiles.textContent = `${wall.panels.length} panels at 300 DPI and a one-page hanging guide, in one ZIP of up to about ${num(Math.max(10, Math.round((mb * (els.wallFormat.value === "both" ? 2 : 1)) / 10) * 10))} MB.`;
 }
@@ -1873,7 +1886,11 @@ async function exportFiles(dpi = null) {
   els.exportWrap.hidden = false;
   els.cancelExportBtn.hidden = false;
   refreshButtons();
+  announce("");
+  let said = false;
   const onProgress = (text, pct) => {
+    if (!said) announce(text);
+    said = true;
     els.exportStatus.textContent = text;
     els.exportProgress.value = pct;
   };
@@ -1929,7 +1946,11 @@ async function exportWall(dpi) {
   els.exportWrap.hidden = false;
   els.cancelExportBtn.hidden = false;
   refreshButtons();
+  announce("");
+  let said = false;
   const onProgress = (text, pct) => {
+    if (!said) announce(text);
+    said = true;
     els.exportStatus.textContent = text;
     els.exportProgress.value = pct;
   };
@@ -2047,7 +2068,11 @@ async function makePdfs() {
   showError(els.exportError, "");
   const bleed = els.bleedCheck.checked;
   const names = pdfNames(job.size.filename, { bleed });
+  announce("");
+  let said = false;
   const step = async (text, pct) => {
+    if (!said) announce(text);
+    said = true;
     els.exportStatus.textContent = text;
     els.exportProgress.value = pct;
     await yieldToBrowser();
@@ -2075,6 +2100,7 @@ async function makePdfs() {
     els.exportProgress.value = 100;
     els.pdfStatus.textContent = "Your PDFs are ready.";
     els.pdfStatus.hidden = false;
+    announce("Your PDFs are ready.");
     els.cancelExportBtn.hidden = true;
   } catch (err) {
     els.exportWrap.hidden = true;
@@ -2767,6 +2793,9 @@ function fillPresets() {
 }
 
 if (typeof Worker === "function" && typeof createImageBitmap === "function" && typeof AbortSignal.timeout === "function") {
+  announce = announcer(document.body);
+  keepFocus();
+  for (const output of document.querySelectorAll("output")) output.setAttribute("aria-live", "off"); // the slider says it
   fillPresets();
   wireBuild();
   wireUi();

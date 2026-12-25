@@ -2,6 +2,7 @@
  * The explorable mosaic dialog: choose a size, see what the file will weigh,
  * build it on this device and offer it. Nothing is uploaded.
  */
+import { announcer } from "./a11y.js";
 import { yieldToBrowser } from "./imaging.js";
 import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import {
@@ -14,6 +15,7 @@ export const formatMb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(
 
 export function createExploreDialog(els, getScene) {
   const dialog = els.exploreDialog;
+  const say = announcer(els.exploreDialog);
   let scene = null;
   let plans = null;
   let busy = null; // AbortController for the estimate or the build
@@ -76,6 +78,7 @@ export function createExploreDialog(els, getScene) {
   }
 
   async function open() {
+    say("");
     scene = getScene();
     plans = null;
     forget();
@@ -106,7 +109,10 @@ export function createExploreDialog(els, getScene) {
   async function make() {
     const plan = chosen();
     const controller = (busy = new AbortController());
+    let said = false;
     const step = async (text, pct) => {
+      if (!said) say(text);
+      said = true;
       els.exploreStatus.textContent = text;
       els.exploreProgress.value = pct;
       await yieldToBrowser();
@@ -150,6 +156,7 @@ export function createExploreDialog(els, getScene) {
       els.exploreMeta.textContent = `${file.name} · ${formatMb(blob.size)} · ${stored.length.toLocaleString("en-NZ")} photos${sharp ? `, ${sharp.toLocaleString("en-NZ")} with larger copies` : ""}.`;
       els.exploreShare.hidden = !navigator.canShare?.({ files: [file] });
       show("done");
+      say(els.exploreMeta.textContent);
     } catch (err) {
       show("setup");
       if (controller.signal.aborted) return;

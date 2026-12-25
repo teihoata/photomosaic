@@ -86,6 +86,7 @@ const STYLE = `
 .giftEnd a{display:inline-flex;align-items:center;min-height:2.75rem;color:#f0a283;padding:0 .5rem}
 footer .lasts{margin:.3rem 0 0;text-align:center}
 #greeting .bar{margin-top:1.25rem}
+#gift button{white-space:normal;max-width:100%}
 @media(prefers-reduced-motion:reduce){#present .lid,#gift.fading{transition:none}}
 `;
 
