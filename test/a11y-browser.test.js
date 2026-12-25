@@ -38,6 +38,8 @@ test("a script that doesn't arrive is not called an old browser", { skip, timeou
     await page.route("**/js/tiling.js", (route) => route.abort());
     await page.goto(origin);
     await page.getByRole("button", { name: "Reload" }).waitFor();
+    const gap = () => page.evaluate(() => document.querySelector(".make-choice .segments").getBoundingClientRect().top - document.getElementById("loadFail").getBoundingClientRect().bottom);
+    assert.ok((await gap()) >= 8, "a gap under the box");
     assert.match(await page.locator("#loadFail").innerText(), /didn't finish loading/);
     assert.equal(await page.locator("#unsupported").isVisible(), false);
     assert.equal(await page.locator("#studio").isVisible(), false);
@@ -198,8 +200,91 @@ test("the saved files keep the keyboard's place, and the gift keeps still when a
     if (!(await revealOffered(t, page))) return;
     await press(page, "#revealBtn");
     await press(page, "#revealMakeBtn");
-    await hasFocus(page, "revealCancelBtn");
+    await inProgress(page);
     assert.equal(await page.locator("#revealStage").evaluate((c) => getComputedStyle(c).opacity), "0");
     await hasFocus(page, "revealDownload");
     await page.waitForFunction(() => document.getElementById("revealVideo").videoWidth > 0);
+  }));
+
+const inProgress = (page) => page.waitForFunction(() => document.activeElement.matches(".progress-wrap"));
+const text = (page, selector) => page.locator(selector).textContent();
+const idle = (page, id) => page.waitForFunction((want) => !document.getElementById(want).disabled, id);
+
+test("work started with the mouse isn't cancelled by Space, which still scrolls", { skip, timeout: 600_000 }, () =>
+  withStudio(async (browser, origin) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(120_000);
+    await page.goto(origin);
+    for (const [start, done] of [["#demoBtn", "#exportBtn:enabled"], ["#exportBtn", "#printShop:visible"], ["#pdfBtn", "#pdfStatus:visible"]]) {
+      await page.click(start);
+      await inProgress(page);
+      const at = await page.evaluate(() => (window.scrollTo(0, 0), window.scrollY));
+      await page.keyboard.press("Space");
+      await page.waitForFunction((was) => window.scrollY > was, at);
+      await page.locator(done).waitFor();
+      // Nothing that Space would set off again holds focus afterwards.
+      assert.equal(await page.evaluate(() => document.activeElement.matches("button")), false, start);
+    }
+  }));
+
+test("a key held down doesn't cancel, Tab then Enter does and says so, and focus comes back", { skip, timeout: 600_000 }, () =>
+  withStudio(async (browser, origin) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(120_000);
+    await page.goto(origin);
+    const held = async (selector) => {
+      await page.focus(selector);
+      await page.keyboard.down("Enter");
+      await inProgress(page);
+      await page.keyboard.down("Enter"); // the key repeating
+      await page.keyboard.up("Enter");
+    };
+    const cancel = async (selector, id) => {
+      await press(page, selector);
+      await inProgress(page);
+      await page.keyboard.press("Tab");
+      assert.equal(await focused(page), id);
+      await page.keyboard.press("Enter");
+    };
+
+    await cancel("#demoBtn", "cancelPrepBtn");
+    await hasFocus(page, "demoBtn");
+    assert.match(await text(page, "#previewStatus"), /^Stopped/);
+
+    await held("#demoBtn");
+    await idle(page, "exportBtn");
+    await hasFocus(page, "demoBtn");
+
+    await held("#exportBtn");
+    await page.locator("#printShop").waitFor();
+    await hasFocus(page, "exportBtn");
+
+    for (const [start, id] of [["#exportBtn", "exportBtn"], ["#pdfBtn", "pdfBtn"]]) {
+      await cancel(start, "cancelExportBtn");
+      await hasFocus(page, id);
+      assert.match(await text(page, "#previewStatus"), /^Stopped/, start);
+      if (id === "exportBtn") {
+        await press(page, start);
+        await page.locator("#printShop").waitFor();
+      }
+    }
+
+    for (const [opener, make, cancelId, note, download] of [
+      ["#exploreBtn", "exploreMakeBtn", "exploreCancelBtn", "#exploreStopped", "exploreDownload"],
+      ["#giftBtn", "giftMakeBtn", "giftCancelBtn", "#giftStopped", "giftDownload"],
+      ["#revealBtn", "revealMakeBtn", "revealCancelBtn", "#revealStopped", "revealDownload"],
+    ]) {
+      await press(page, opener);
+      await idle(page, make);
+      await cancel(`#${make}`, cancelId);
+      await hasFocus(page, make);
+      await page.locator(note).waitFor();
+      const said = await text(page, note);
+      assert.match(said, /^Stopped/);
+      assert.equal(await page.locator("dialog[open] > p.sr[role=status]").textContent(), said);
+      await held(`#${make}`);
+      await hasFocus(page, download);
+      assert.equal(await page.locator(note).isVisible(), false);
+      await page.keyboard.press("Escape");
+    }
   }));

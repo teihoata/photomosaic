@@ -5,17 +5,17 @@
 
 /** Where focus goes when a control can't hold it, by id: the first usable one. */
 const STAND_INS = {
-  demoBtn: ["cancelPrepBtn"],
-  resumeBtn: ["cancelPrepBtn", "targetBox", "shapeText", "buildTitle"],
+  demoBtn: ["prepWrap"],
+  resumeBtn: ["prepWrap", "targetBox", "shapeText", "buildTitle"],
   freshBtn: ["demoBtn"],
   forgetBtn: ["choosePhotosBtn", "buildTitle"],
-  albumBtn: ["cancelPrepBtn"],
+  albumBtn: ["prepWrap"],
   clearLibBtn: ["choosePhotosBtn"],
   cancelPrepBtn: ["choosePhotosBtn"],
   solveBtn: ["showTargetBtn", "choosePhotosBtn"],
-  exportBtn: ["cancelExportBtn"],
-  fitDpiBtn: ["cancelExportBtn", "exportBtn"],
-  pdfBtn: ["cancelExportBtn"],
+  exportBtn: ["exportWrap"],
+  fitDpiBtn: ["exportWrap", "exportBtn"],
+  pdfBtn: ["exportWrap"],
   cancelExportBtn: ["exportBtn", "pdfBtn"],
   zoomOutBtn: ["zoomInBtn"],
   zoomFitBtn: ["zoomInBtn"],
@@ -23,16 +23,29 @@ const STAND_INS = {
   buildZoomOutBtn: ["buildZoomInBtn"],
   buildFitBtn: ["buildZoomInBtn"],
   buildMakeBtn: ["buildTitle"],
-  exploreMakeBtn: ["exploreCancelBtn", "exploreDownload"],
+  exploreMakeBtn: ["exploreWork", "exploreDownload"],
   exploreCancelBtn: ["exploreDownload", "exploreMakeBtn"],
   exploreAgainBtn: ["exploreMakeBtn"],
-  giftMakeBtn: ["giftCancelBtn", "giftDownload"],
+  giftMakeBtn: ["giftWork", "giftDownload"],
   giftCancelBtn: ["giftDownload", "giftMakeBtn"],
   giftAgainBtn: ["giftMakeBtn"],
-  revealMakeBtn: ["revealCancelBtn", "revealDownload"],
+  revealMakeBtn: ["revealBar", "revealDownload"],
   revealCancelBtn: ["revealDownload", "revealMakeBtn"],
   revealAgainBtn: ["revealMakeBtn"],
+  // The progress areas, once their work ends.
+  prepWrap: ["choosePhotosBtn"],
+  exportWrap: ["exportBtn", "pdfBtn"],
+  exploreWork: ["exploreDownload", "exploreMakeBtn"],
+  giftWork: ["giftDownload", "giftMakeBtn"],
+  revealBar: ["revealDownload", "revealMakeBtn"],
 };
+
+/** What starts, shows or stops the making of something. */
+const WORK = new Set([
+  "demoBtn", "resumeBtn", "albumBtn", "exportBtn", "fitDpiBtn", "pdfBtn", "exploreMakeBtn", "giftMakeBtn", "revealMakeBtn",
+  "prepWrap", "exportWrap", "exploreWork", "giftWork", "revealBar",
+  "cancelPrepBtn", "cancelExportBtn", "exploreCancelBtn", "giftCancelBtn", "revealCancelBtn",
+]);
 
 const usable = (el) => Boolean(el && el.isConnected && !el.disabled && el.getClientRects().length);
 
@@ -40,10 +53,14 @@ export function keepFocus(doc = document) {
   let last = null; // what holds focus, or last did
   let from = null; // what a stand-in is standing in for
   let moving = false;
+  let pointed = false; // the last button was pressed with a mouse or finger
   doc.addEventListener("focusin", (e) => {
+    // Tab from a progress area to its Cancel keeps the way back.
+    if (!moving && !last?.contains(e.target)) from = null;
     last = e.target;
-    if (!moving) from = null;
   });
+  // A key press makes a click with no count.
+  doc.addEventListener("click", (e) => (pointed = e.detail > 0), true);
   // A click elsewhere is the person leaving on purpose.
   doc.addEventListener("pointerdown", () => (last = from = null));
   const check = () => {
@@ -54,6 +71,9 @@ export function keepFocus(doc = document) {
     if (usable(last) && !(back && at === last)) return;
     const next = back || (STAND_INS[last.id] || []).map((id) => doc.getElementById(id)).find(usable);
     if (!next) return;
+    // After a click or tap, no button is handed focus: Space would set it off
+    // instead of scrolling.
+    if (pointed && WORK.has(last.id) && !next.matches("a, .progress-wrap")) return;
     const origin = back ? null : from || last;
     moving = true;
     next.focus({ preventScroll: true });

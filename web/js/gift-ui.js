@@ -18,6 +18,11 @@ const quality = QUALITIES.find((q) => q.id === "standard");
 export function createGiftDialog(els, getScene, getLinks = () => null) {
   const dialog = els.giftDialog;
   const say = announcer(els.giftDialog);
+  const stopped = (text) => {
+    els.giftStopped.textContent = text;
+    els.giftStopped.hidden = !text;
+    if (text) say(text);
+  };
   let scene = null;
   let photos = []; // library indices of the photos in the mosaic
   let shown = 0;
@@ -175,6 +180,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
   async function make() {
     const controller = (busy = new AbortController());
     fail("");
+    stopped("");
     show("work");
     say("Getting ready…");
     try {
@@ -199,7 +205,10 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
       panel?.reset();
     } catch (err) {
       show("setup");
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        if (els.giftDialog.open) stopped("Stopped. The present wasn't wrapped.");
+        return;
+      }
       console.error(err);
       fail(err.message || "Couldn't make the present.");
     }
@@ -238,6 +247,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     if (!here.has(starter)) starter = null;
     dropBuilt();
     fail("");
+    stopped("");
     show("setup");
     shown = 0;
     els.giftGrid.replaceChildren();

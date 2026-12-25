@@ -1872,6 +1872,13 @@ function showOutputs(list) {
   els.outputs.hidden = false;
 }
 
+const STOPPED = "Stopped. No files were made.";
+
+/** So that stopping a second time is shown and said again. */
+function clearStopped() {
+  if (els.previewStatus.textContent.startsWith("Stopped.")) setPreviewStatus("");
+}
+
 /** `dpi` is set when the person takes the offer of a smaller print file. */
 async function exportFiles(dpi = null) {
   if (isBusy() || !state.sizeOk || !hasCurrentSolution()) return;
@@ -1880,6 +1887,7 @@ async function exportFiles(dpi = null) {
   const controller = new AbortController();
   state.exporting = controller;
   clearOutputs();
+  clearStopped();
   showError(els.exportError, "");
   const size = dpi ? atDpi(state.size, dpi) : state.size;
   const maxCanvasPixels = window.MOSAIC_CONFIG?.maxCanvasPixels; // set only to test a phone's limit
@@ -1920,7 +1928,9 @@ async function exportFiles(dpi = null) {
     els.cancelExportBtn.hidden = true;
   } catch (err) {
     els.exportWrap.hidden = true;
-    if (!controller.signal.aborted) {
+    if (controller.signal.aborted) {
+      setPreviewStatus(STOPPED);
+    } else {
       console.error(err);
       const fits = err instanceof CanvasTooLargeError ? fitDpi(size, maxCanvasPixels || PHONE_CANVAS_PIXELS) : null;
       if (fits && fits < size.dpi) {
@@ -1941,6 +1951,7 @@ async function exportWall(dpi) {
   const controller = new AbortController();
   state.exporting = controller;
   clearOutputs();
+  clearStopped();
   showError(els.exportError, "");
   const wall = dpi ? planWall({ ...state.wallChoice, turn: state.wall.turn }, state.shapeOn ? shapeBox() : state.target, dpi) : state.wall;
   els.exportWrap.hidden = false;
@@ -1993,7 +2004,9 @@ async function exportWall(dpi) {
     els.cancelExportBtn.hidden = true;
   } catch (err) {
     els.exportWrap.hidden = true;
-    if (!controller.signal.aborted) {
+    if (controller.signal.aborted) {
+      setPreviewStatus(STOPPED);
+    } else {
       console.error(err);
       // No canvas here is near a phone's limit, so a failure means the device ran short of memory.
       const largest = wall.panels.reduce((a, b) => (b.widthPx * b.heightPx > a.widthPx * a.heightPx ? b : a));
@@ -2065,6 +2078,7 @@ async function makePdfs() {
   const controller = new AbortController();
   state.exporting = controller;
   clearPdfs();
+  clearStopped();
   showError(els.exportError, "");
   const bleed = els.bleedCheck.checked;
   const names = pdfNames(job.size.filename, { bleed });
@@ -2104,7 +2118,9 @@ async function makePdfs() {
     els.cancelExportBtn.hidden = true;
   } catch (err) {
     els.exportWrap.hidden = true;
-    if (!controller.signal.aborted) {
+    if (controller.signal.aborted) {
+      setPreviewStatus("Stopped. No PDFs were made.");
+    } else {
       console.error(err);
       showError(els.exportError, `Couldn't make the PDF: ${messageOf(err)}`);
     }
