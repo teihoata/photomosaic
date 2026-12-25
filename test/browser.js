@@ -113,7 +113,8 @@ export async function openStudio(page, url, forgiven = NETWORK_CHANGED) {
     page.on("requestfailed", watch);
     if (url) await page.goto(url);
     else await page.reload();
-    const started = await page.evaluate(() => document.querySelector("#unsupported").hidden);
+    // A script that didn't arrive shows #loadFail; a browser that can't run it, #unsupported.
+    const started = await page.evaluate(() => [...document.querySelectorAll("#unsupported, #loadFail")].every((el) => el.hidden));
     page.off("requestfailed", watch);
     everDropped ||= dropped;
     if (started) return everDropped;
