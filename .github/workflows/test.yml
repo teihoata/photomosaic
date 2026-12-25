@@ -39,7 +39,7 @@ jobs:
     name: test (${{ matrix.suite }}${{ matrix.suite == 'webkit' && ', not blocking' || '' }})
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.suite == 'webkit' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,11 +52,18 @@ jobs:
           cache: npm
       - run: npm ci
 
+      # The runner already has the system libraries Chromium and Firefox need, so
+      # only WebKit fetches them: that download can take many minutes. The step
+      # limits keep a slow or failed WebKit run from failing the job.
       - name: Install Playwright and ${{ matrix.suite }}
         if: matrix.suite != 'node'
+        timeout-minutes: 15
+        continue-on-error: ${{ matrix.suite == 'webkit' }}
         run: |
           npm install --prefix "$RUNNER_TEMP/playwright" --no-save "playwright@$PLAYWRIGHT_VERSION"
-          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps ${{ matrix.suite }}
+          deps=""
+          if [ "${{ matrix.suite }}" = webkit ]; then deps=--with-deps; fi
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install $deps ${{ matrix.suite }}
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
 
       # Browser tests are test/*-browser.test.js; everything else is "node".
@@ -70,6 +77,7 @@ jobs:
       # remove continue-on-error and the warning step below.
       - name: Run the tests
         id: run
+        timeout-minutes: 12
         continue-on-error: ${{ matrix.suite == 'webkit' }}
         env:
           SUITE: ${{ matrix.suite }}
