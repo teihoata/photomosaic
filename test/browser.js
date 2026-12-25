@@ -34,13 +34,13 @@ export const LIMIT = 120_000;
  * private-style contexts, which refuse to store Blobs in IndexedDB, so there
  * each context is a persistent one in its own temporary folder, deleted with it.
  */
-export async function launchBrowser() {
-  if (browserType.name() !== "webkit") return browserType.launch();
+export async function launchBrowser(launch = {}) {
+  if (browserType.name() !== "webkit") return browserType.launch(launch);
   const open = new Set();
   async function newContext(options) {
     const profile = await fs.mkdtemp(path.join(os.tmpdir(), "mosaic-webkit-"));
     const remove = () => fs.rm(profile, { recursive: true, force: true });
-    const context = await browserType.launchPersistentContext(profile, options).catch(async (err) => {
+    const context = await browserType.launchPersistentContext(profile, { ...launch, ...options }).catch(async (err) => {
       await remove();
       throw err;
     });

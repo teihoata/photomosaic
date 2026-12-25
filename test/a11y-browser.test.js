@@ -2,33 +2,21 @@
  * The studio by keyboard: names, where focus goes, what is announced, large
  * text, and what a page that didn't finish loading says. Needs Playwright:
  *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test
- * BROWSER=firefox runs them in Firefox instead of Chromium.
+ * BROWSER=firefox or webkit runs them in that browser instead of Chromium.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { createServer } from "../server/src/node.js";
+import { browserType, skip, launchBrowser, revealOffered } from "./browser.js";
 
 const engine = process.env.BROWSER || "chromium";
-async function findBrowser() {
-  const at = process.env.PLAYWRIGHT_MODULE;
-  try {
-    const found = await import(at ? pathToFileURL(path.join(at, "index.mjs")).href : "playwright");
-    return found[engine] ?? found.default?.[engine];
-  } catch {
-    return null;
-  }
-}
-const browserType = await findBrowser();
-const skip = !browserType && "Playwright isn't installed";
 
 async function withStudio(work, launch = {}) {
   const server = createServer({ staticDir: "web" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   let browser;
   try {
-    browser = await browserType.launch(launch);
+    browser = await launchBrowser(launch);
     await work(browser, `http://127.0.0.1:${server.address().port}`);
   } finally {
     await browser?.close();
@@ -72,7 +60,7 @@ test("a browser that is too old, or has no JavaScript, is still told so", { skip
     assert.equal(await off.locator("#unsupported").isVisible(), true);
   }));
 
-test("focus stays put through working, dialogs and lists, and results are said", { skip, timeout: 600_000 }, () =>
+test("focus stays put through working, dialogs and lists, and results are said", { skip, timeout: 600_000 }, (t) =>
   withStudio(async (browser, origin) => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(120_000);
@@ -96,7 +84,9 @@ test("focus stays put through working, dialogs and lists, and results are said",
     assert.match(await page.locator("#previewStatus").textContent(), /ready to download/);
 
     // A dialog takes focus and hands it back.
-    for (const [opener, dialog, close] of [["wallBtn", "wallDialog", "wallCloseBtn"], ["giftBtn", "giftDialog", "giftCloseBtn"], ["revealBtn", "revealDialog", "revealCloseBtn"]]) {
+    const dialogs = [["wallBtn", "wallDialog", "wallCloseBtn"], ["giftBtn", "giftDialog", "giftCloseBtn"]];
+    if (await revealOffered(t, page)) dialogs.push(["revealBtn", "revealDialog", "revealCloseBtn"]);
+    for (const [opener, dialog, close] of dialogs) {
       await press(page, `#${opener}`);
       await hasFocus(page, close);
       assert.equal(await page.locator(`#${dialog}`).evaluate((d) => d.open), true);
@@ -140,7 +130,7 @@ test("focus stays put through working, dialogs and lists, and results are said",
 // Playwright's WebKit has no setting for it, so there the sizes are the usual ones.
 const bigText = engine === "firefox" ? { firefoxUserPrefs: { "font.size.variable.x-western": 32 } } : {};
 
-test("nothing scrolls sideways at 320 wide with text twice the size", { skip, timeout: 300_000 }, () =>
+test("nothing scrolls sideways at 320 wide with text twice the size", { skip, timeout: 300_000 }, (t) =>
   withStudio(async (browser, origin) => {
     const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
     page.setDefaultTimeout(120_000);
@@ -166,15 +156,17 @@ test("nothing scrolls sideways at 320 wide with text twice the size", { skip, ti
     await press(page, "#giftGrid button");
     assert.equal(await spill(), 0, "gift dialog with a moment");
     await page.keyboard.press("Escape");
-    await press(page, "#revealBtn");
-    assert.equal(await spill(), 0, "reveal dialog");
-    await page.keyboard.press("Escape");
+    if (await revealOffered(t, page)) {
+      await press(page, "#revealBtn");
+      assert.equal(await spill(), 0, "reveal dialog");
+      await page.keyboard.press("Escape");
+    }
     await press(page, "#make-build", "Space");
     await page.waitForSelector("#buildList button");
     assert.equal(await spill(), 0, "build");
   }, bigText));
 
-test("the saved files keep the keyboard's place, and the gift keeps still when asked", { skip, timeout: 600_000 }, () =>
+test("the saved files keep the keyboard's place, and the gift keeps still when asked", { skip, timeout: 600_000 }, (t) =>
   withStudio(async (browser, origin) => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
     page.setDefaultTimeout(120_000);
@@ -203,6 +195,7 @@ test("the saved files keep the keyboard's place, and the gift keeps still when a
 
     // Under reduced motion the clip is recorded without playing on screen.
     await page.keyboard.press("Escape");
+    if (!(await revealOffered(t, page))) return;
     await press(page, "#revealBtn");
     await press(page, "#revealMakeBtn");
     await hasFocus(page, "revealCancelBtn");
