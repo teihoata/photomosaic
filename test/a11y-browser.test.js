@@ -215,9 +215,10 @@ test("work started with the mouse isn't cancelled by Space, which still scrolls"
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(120_000);
     await page.goto(origin);
-    for (const [start, done] of [["#demoBtn", "#exportBtn:enabled"], ["#exportBtn", "#printShop:visible"], ["#pdfBtn", "#pdfStatus:visible"]]) {
+    for (const [start, cancel, done] of [["#demoBtn", "#cancelPrepBtn", "#exportBtn:enabled"], ["#exportBtn", "#cancelExportBtn", "#printShop:visible"], ["#pdfBtn", "#cancelExportBtn", "#pdfStatus:visible"]]) {
       await page.click(start);
-      await inProgress(page);
+      // Not every browser focuses what is clicked, so wait for the work, not for focus.
+      await page.locator(cancel).waitFor();
       const at = await page.evaluate(() => (window.scrollTo(0, 0), window.scrollY));
       await page.keyboard.press("Space");
       await page.waitForFunction((was) => window.scrollY > was, at);
@@ -227,7 +228,7 @@ test("work started with the mouse isn't cancelled by Space, which still scrolls"
     }
   }));
 
-test("a key held down doesn't cancel, Tab then Enter does and says so, and focus comes back", { skip, timeout: 600_000 }, () =>
+test("a key held down doesn't cancel, Tab then Enter does and says so, and focus comes back", { skip, timeout: 600_000 }, (t) =>
   withStudio(async (browser, origin) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.setDefaultTimeout(120_000);
@@ -243,7 +244,7 @@ test("a key held down doesn't cancel, Tab then Enter does and says so, and focus
       await press(page, selector);
       await inProgress(page);
       await page.keyboard.press("Tab");
-      assert.equal(await focused(page), id);
+      await hasFocus(page, id); // Tab, once, reaches Cancel
       await page.keyboard.press("Enter");
     };
 
@@ -269,11 +270,12 @@ test("a key held down doesn't cancel, Tab then Enter does and says so, and focus
       }
     }
 
-    for (const [opener, make, cancelId, note, download] of [
+    const dialogs = [
       ["#exploreBtn", "exploreMakeBtn", "exploreCancelBtn", "#exploreStopped", "exploreDownload"],
       ["#giftBtn", "giftMakeBtn", "giftCancelBtn", "#giftStopped", "giftDownload"],
-      ["#revealBtn", "revealMakeBtn", "revealCancelBtn", "#revealStopped", "revealDownload"],
-    ]) {
+    ];
+    if (await revealOffered(t, page)) dialogs.push(["#revealBtn", "revealMakeBtn", "revealCancelBtn", "#revealStopped", "revealDownload"]);
+    for (const [opener, make, cancelId, note, download] of dialogs) {
       await press(page, opener);
       await idle(page, make);
       await cancel(`#${make}`, cancelId);
