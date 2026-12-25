@@ -72,7 +72,10 @@ export function startGift(doc) {
     const m = gift.moments[i];
     if (!m) return fly();
     moment = i;
+    // The button that led here has just been hidden.
+    const arriving = parts[2].hidden && layer.contains(doc.activeElement);
     show(parts[2]);
+    if (arriving) $("momentNext").focus();
     const photo = data.photos[m.photo];
     $("momentImage").src = photo.l || photo.t;
     $("momentCaption").textContent = m.caption;
@@ -94,8 +97,10 @@ export function startGift(doc) {
   }
 
   function fly() {
+    const had = layer.contains(doc.activeElement);
     show(canvas);
     if (calm()) return arrive();
+    if (had) $("skipBtn").focus({ preventScroll: true });
     const ctx = canvas.getContext("2d");
     const dpr = Math.min(2, win.devicePixelRatio || 1);
     const box = canvas.getBoundingClientRect();

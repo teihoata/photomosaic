@@ -281,6 +281,8 @@ export function startExplorer(doc) {
   }
 
   function playing(on) {
+    // Starting and stopping hide the button just pressed, so focus moves on.
+    const had = [$("findBtn"), $("stopBtn")].includes(doc.activeElement);
     $("game").hidden = !on;
     $("findBtn").hidden = on;
     $("hintText").hidden = on;
@@ -291,6 +293,7 @@ export function startExplorer(doc) {
       circle = null;
       redraw();
     }
+    if (had) (on ? $("view") : $("findBtn")).focus({ preventScroll: true });
     layoutStage();
   }
 
@@ -299,6 +302,7 @@ export function startExplorer(doc) {
     if (data.cells[tile] === goal) {
       found = wanted;
       circle = null;
+      if (doc.activeElement === $("helpBtn")) $("nextBtn").focus({ preventScroll: true });
       $("helpBtn").disabled = true;
       say("You found it! 🎉");
     } else {
@@ -322,6 +326,7 @@ export function startExplorer(doc) {
     } else {
       found = wanted;
       circle = null;
+      if (doc.activeElement === $("helpBtn")) $("nextBtn").focus({ preventScroll: true });
       $("helpBtn").disabled = true;
       say("Here it is.");
       const near = max * 0.35;

@@ -184,6 +184,13 @@ dialog{border:1px solid #6b655a;background:#1d1b18;color:#f6f1e7;padding:1rem;wi
 dialog::backdrop{background:rgba(0,0,0,.75)}
 dialog img{display:block;width:100%;max-height:60vh;object-fit:contain;margin:0 auto .75rem}
 dialog h2{font-size:1.15rem;margin-bottom:.75rem}
+header{flex-wrap:wrap}
+header h1{flex:1 1 8rem;min-width:0}
+header button{flex:0 0 auto;max-width:100%;white-space:normal}
+#view:focus-visible{outline-offset:-3px}
+body.live{overflow:auto}
+header,footer{flex:none}
+#stage{min-height:40vh}
 `;
 
 const BODY = `

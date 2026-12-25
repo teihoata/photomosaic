@@ -340,6 +340,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
         get.className = "part-count part-get";
         get.textContent = whole(c.spare);
         btn.append(swatch, name, count, get);
+        btn.setAttribute("aria-label", `${c.name}${locked.includes(c.name) ? ", locked" : ""}, symbol ${c.symbol}, ${whole(c.count)} ${craft().pieces}, ${whole(c.spare)} with spare`);
         li.append(btn);
         if (c.index === picked) li.append(els.partEdit);
         return li;
@@ -386,6 +387,7 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     const cost = price();
     els.buildProgress.hidden = false;
     els.buildProgress.value = 0;
+    say("Making the instruction pack…");
     send({
       make: () => ({ message: { type: "pack", pattern: making, title, price: cost } }),
       onProgress: (share) => (els.buildProgress.value = share * 100),
@@ -503,9 +505,11 @@ export function createBuildStudio(els, { getPhoto, linkTo, onChange }) {
     });
     els.partMergeBtn.addEventListener("click", merge);
     els.buildUndoBtn.addEventListener("click", () => {
-      own().merges.pop();
+      const { from } = own().merges.pop();
       dropFiles();
       settle();
+      const back = pattern.colours.find((c) => c.name === from);
+      if (els.buildUndoBtn.hidden && back) els.buildList.querySelector(`[data-index="${back.index}"]`)?.focus({ preventScroll: true });
     });
     els.buildMakeBtn.addEventListener("click", makePack);
     els.buildMoveBtn.addEventListener("click", () => {

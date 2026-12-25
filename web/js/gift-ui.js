@@ -3,6 +3,7 @@
  * starts on. It builds the gift file on this device. Uploading for a private
  * link lives in gift-link.js, which is loaded only when the site offers links.
  */
+import { announcer } from "./a11y.js";
 import { yieldToBrowser } from "./imaging.js";
 import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import { nearestShown } from "./tiling.js";
@@ -16,6 +17,7 @@ const quality = QUALITIES.find((q) => q.id === "standard");
 
 export function createGiftDialog(els, getScene, getLinks = () => null) {
   const dialog = els.giftDialog;
+  const say = announcer(els.giftDialog);
   let scene = null;
   let photos = []; // library indices of the photos in the mosaic
   let shown = 0;
@@ -96,6 +98,8 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
         pins.delete(tile);
         listPins();
         markAll();
+        const next = els.giftPins.querySelectorAll("button");
+        (next[Math.min(i, next.length - 1)] ?? els.giftGrid.querySelector("button"))?.focus();
       });
       row.append(image, input, remove);
       return row;
@@ -172,6 +176,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const controller = (busy = new AbortController());
     fail("");
     show("work");
+    say("Getting ready…");
     try {
       const parts = await assemble(controller.signal);
       const makeUrl = /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname) ? new URL("./", location.href).href : SITE_URL;
@@ -190,6 +195,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
       els.giftCardLinks.replaceChildren();
       els.giftAddress.value = "";
       show("done");
+      say(els.giftMeta.textContent);
       panel?.reset();
     } catch (err) {
       show("setup");
@@ -216,6 +222,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
       link.download = "gift-card.pdf";
       link.textContent = address ? "Download gift card (with QR code)" : "Download gift card (no QR code)";
       els.giftCardLinks.append(link);
+      say(link.textContent);
     } catch (err) {
       console.error(err);
       fail("Couldn't make the card.");
@@ -223,6 +230,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
   }
 
   function open() {
+    say("");
     scene = getScene();
     photos = dedupeAssigned(scene.assigned).photos;
     const here = new Set(photos.map((i) => scene.tiles[i]));
@@ -246,7 +254,11 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const button = e.target.closest("button");
     if (button) choose(button);
   });
-  els.giftMore.addEventListener("click", addThumbs);
+  els.giftMore.addEventListener("click", () => {
+    const first = shown;
+    addThumbs();
+    if (els.giftMore.hidden) els.giftGrid.children[first]?.focus();
+  });
   for (const id of ["giftPick-moments", "giftPick-start"]) {
     els[id].addEventListener("change", () => {
       markAll();
