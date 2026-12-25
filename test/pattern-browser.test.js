@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { skip, LIMIT, waitForSave, withStudio, openStudio } from "./browser.js";
+import { skip, LIMIT, waitForSave, withStudio, openStudio, watchErrors } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 
@@ -17,13 +17,11 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       const context = await browser.newContext({ viewport: { width, height }, acceptDownloads: true, deviceScaleFactor: name === "phone" ? 2 : 1 });
       context.setDefaultTimeout(LIMIT);
       const page = await context.newPage();
-      const errors = [];
+      const errors = watchErrors(page);
       const outside = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       page.on("request", (r) => !r.url().startsWith(origin) && !/^(blob|data):/.test(r.url()) && outside.push(r.url()));
       step(`${name}: opening the page`);
-      if (await openStudio(page, origin)) errors.length = 0;
+      await openStudio(page, origin);
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `build-${name}-${label}.png`), ...options });
       const total = () => page.$$eval("#buildList .part-count:not(.part-get)", (all) => all.reduce((n, e) => n + Number(e.textContent.replace(/\D/g, "")), 0));
       const ready = (pieces) => page.waitForFunction((t) => document.querySelector("#buildStatus").textContent.startsWith(`Pattern ready: ${t}`), pieces);
@@ -144,7 +142,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.includes(" beads in "));
       const before = await page.textContent("#buildTotal");
       await waitForSave(page, { photo: "own.png", craft: "beads" }); // the last change is saved a moment later
-      if (await openStudio(page)) errors.length = 0;
+      await openStudio(page);
       await page.waitForSelector("#resumeBar:not([hidden])");
       assert.match(await page.textContent("#resumeText"), /your pattern/);
       await page.click("#resumeBtn");
@@ -170,7 +168,7 @@ const onPage = (work) => (t) =>
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     step("opening the page");
-    if (await openStudio(page, origin)) errors.length = 0;
+    await openStudio(page, origin);
     await work(page, step);
     assert.deepEqual(errors, []);
   });
