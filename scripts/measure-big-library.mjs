@@ -6,6 +6,8 @@
  *   PLAYWRIGHT_MODULE=… node scripts/measure-big-library.mjs --library /tmp/library \
  *     --count 800 --as files|zip [--phone] [--web web] [--result out.json]
  *
+ * --steps cancel times Cancel part way through an import, in its own run.
+ *
  * --phone is 390 × 844 with touch, a 4× slower main thread (workers aren't
  * slowed) and an iPhone's canvas limit: a stand-in, not a phone.
  * --web points at another copy of the studio, to compare two versions.
@@ -25,7 +27,7 @@ const { values: args } = parseArgs({
   options: {
     library: { type: "string" }, count: { type: "string", default: "300" }, as: { type: "string", default: "files" },
     phone: { type: "boolean", default: false }, web: { type: "string", default: "web" }, result: { type: "string" },
-    steps: { type: "string", default: "import,match,export,pdf,explorable,gift,carry,cancel" },
+    steps: { type: "string", default: "import,match,export,pdf,explorable,gift,carry" },
   },
 });
 const TAB_LIMIT = 4 * 1024 ** 3;
@@ -232,17 +234,15 @@ try {
     });
   }
   if (steps.has("cancel")) {
-    await open();
-    await page.evaluate(() => new Promise((done) => {
-      const gone = indexedDB.deleteDatabase("mosaic");
-      gone.onsuccess = gone.onerror = gone.onblocked = () => done();
-    }));
+    // Run on its own (--steps cancel): a fresh browser, with nothing saved.
+    running = "cancel import";
     await open();
     await page.setInputFiles("#sourceInput", photoPaths);
-    await page.waitForFunction((n) => Number(document.querySelector("#prepStatus").textContent.match(/photo ([\d,]+) of/)?.[1].replace(/,/g, "")) >= n, Math.ceil(count / 10), { polling: 100 });
+    await page.waitForFunction((n) => Number(document.querySelector("#prepStatus").textContent.match(/photo ([\d,]+) of/)?.[1].replace(/,/g, "")) >= n,
+      Math.ceil(count / 10), { polling: 100, timeout: 300_000 });
     await measure("cancel import", async () => {
-      await page.click("#cancelPrepBtn");
-      await page.waitForFunction(() => document.querySelector("#prepWrap").hidden, null, { polling: 20 });
+      await page.click("#cancelPrepBtn", { timeout: 60_000 });
+      await page.waitForFunction(() => document.querySelector("#prepWrap").hidden, null, { polling: 20, timeout: 60_000 });
     });
   }
 } catch (err) {

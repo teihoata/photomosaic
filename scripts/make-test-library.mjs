@@ -4,6 +4,8 @@
  *
  *   node scripts/make-test-library.mjs --out /tmp/library --count 1500 --zips 300,800,1500
  *
+ * --zips-only remakes the ZIPs from a library already made.
+ *
  * Mostly 12 MP JPEGs in every EXIF orientation, with a few 48 MP, panoramas,
  * tiny pictures, transparent PNGs, near-copies, and broken, empty and
  * misnamed files. Any first N files hold the same mix. Nothing here is a real
@@ -11,12 +13,12 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
+import zlib from "node:zlib";
 import sharp from "sharp";
 
 const { values } = parseArgs({
-  options: { out: { type: "string" }, count: { type: "string", default: "1500" }, zips: { type: "string", default: "" }, jobs: { type: "string", default: "3" } },
+  options: { out: { type: "string" }, count: { type: "string", default: "1500" }, zips: { type: "string", default: "" }, jobs: { type: "string", default: "3" }, "zips-only": { type: "boolean", default: false } },
 });
 if (!values.out) throw new Error("Say where with --out <folder>. Keep it outside the repository.");
 const out = path.resolve(values.out);
@@ -110,24 +112,66 @@ async function make(i) {
   return { name, kind, bytes: data.length };
 }
 
-await fs.mkdir(files, { recursive: true });
-const made = new Array(count);
-let next = 0;
-let done = 0;
-await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
-  while (next < count) {
-    const i = next++;
-    made[i] = await make(i);
-    if (++done % 100 === 0) console.log(`${done} of ${count}`);
+/** A deflated ZIP, like a download, written entry by entry so it never sits in memory. */
+async function writeZip(to, names) {
+  const zip = await fs.open(to, "w");
+  const central = [];
+  let offset = 0;
+  for (const name of names) {
+    const data = await fs.readFile(path.join(files, name));
+    const body = zlib.deflateRawSync(data, { level: 1 });
+    const nameBytes = Buffer.from(name);
+    // Version 2.0, deflate, then CRC and the two sizes: the same in both headers.
+    const facts = Buffer.alloc(26);
+    facts.writeUInt16LE(20, 0);
+    facts.writeUInt16LE(8, 4);
+    facts.writeUInt32LE(zlib.crc32(data), 10);
+    facts.writeUInt32LE(body.length, 14);
+    facts.writeUInt32LE(data.length, 18);
+    facts.writeUInt16LE(nameBytes.length, 22);
+    const local = Buffer.concat([Buffer.from("PK\x03\x04"), facts, nameBytes]);
+    const entry = Buffer.alloc(46);
+    entry.write("PK\x01\x02");
+    entry.writeUInt16LE(20, 4);
+    facts.copy(entry, 6);
+    entry.writeUInt32LE(offset, 42);
+    central.push(entry, nameBytes);
+    await zip.write(local);
+    await zip.write(body);
+    offset += local.length + body.length;
   }
-}));
-await fs.writeFile(path.join(out, "manifest.json"), JSON.stringify(made));
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.write("PK\x05\x06");
+  end.writeUInt16LE(names.length, 8);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  await zip.write(directory);
+  await zip.write(end);
+  await zip.close();
+  return offset + directory.length + end.length;
+}
 
+async function makeAll() {
+  await fs.mkdir(files, { recursive: true });
+  const made = new Array(count);
+  let next = 0;
+  let done = 0;
+  await Promise.all(Array.from({ length: Number(values.jobs) }, async () => {
+    while (next < count) {
+      const i = next++;
+      made[i] = await make(i);
+      if (++done % 100 === 0) console.log(`${done} of ${count}`);
+    }
+  }));
+  await fs.writeFile(path.join(out, "manifest.json"), JSON.stringify(made));
+  console.log(`${count} files, ${(made.reduce((n, f) => n + f.bytes, 0) / 1e9).toFixed(2)} GB`);
+  return made;
+}
+
+const made = values["zips-only"] ? JSON.parse(await fs.readFile(path.join(out, "manifest.json"), "utf8")) : await makeAll();
 for (const size of values.zips.split(",").filter(Boolean).map(Number)) {
   const zip = path.join(out, `library-${size}.zip`);
-  await fs.rm(zip, { force: true });
-  // Info-ZIP writes the archive to disk as it goes, deflated like a download.
-  execFileSync("zip", ["-q", "-1", zip, "-@"], { cwd: files, input: made.slice(0, size).map((f) => f.name).join("\n") });
-  console.log(`${zip}: ${(await fs.stat(zip)).size} bytes`);
+  console.log(`${zip}: ${await writeZip(zip, made.slice(0, size).map((f) => f.name))} bytes`);
 }
-console.log(`${count} files, ${(made.reduce((n, f) => n + f.bytes, 0) / 1e9).toFixed(2)} GB`);
