@@ -117,12 +117,28 @@ The command-line scripts below keep their own even grid.
 
 ```bash
 npm run web     # http://localhost:8787, with album links working
-npm test        # needs no npm install
 ```
 
-Without `npm install` the command-line tests are skipped, and the browser tests (`test/*-browser.test.js`) are skipped unless Playwright is found: `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test`.
-
 Any static file server also works (`python3 -m http.server 5173 --directory web`). Without the proxy, the app replaces the album link box with instructions for the Google Photos **Download all** ZIP.
+
+### Tests
+
+Without a browser (no `npm install` needed, though without it the command-line tests are skipped):
+
+```bash
+npm test
+```
+
+The browser tests (`test/*-browser.test.js`) are skipped unless Playwright is found. It isn't a dependency of the project, so install it somewhere else:
+
+```bash
+npm install                                      # for the command-line tests
+npm install --prefix ~/playwright playwright@1.66.1
+~/playwright/node_modules/.bin/playwright install --with-deps chromium
+PLAYWRIGHT_MODULE=~/playwright/node_modules/playwright npm test
+```
+
+GitHub runs all of these on every pull request and every push to `main` (`.github/workflows/test.yml`), and there a skipped test fails the run. When `test/browser.js` exists, it also runs the browser tests in Firefox and WebKit, which you can do yourself with `BROWSER=firefox` or `BROWSER=webkit` after installing that browser.
 
 ## Shared-album proxy
 
