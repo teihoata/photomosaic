@@ -239,6 +239,12 @@ function shapeUpload(shape, cols, rows) {
   return { consent: true, manifest, still: jpeg, target: jpeg };
 }
 
+/** Time this thread spent working: other programs on a busy machine don't count. */
+function cpuMs() {
+  const { user, system } = (process.threadCpuUsage ?? process.cpuUsage).call(process);
+  return (user + system) / 1000;
+}
+
 test("an outline built to stall the server is refused quickly", async () => {
   const { checkUpload } = await import("../server/src/gift-payload.js");
   // Every edge crosses every row.
@@ -247,9 +253,9 @@ test("an outline built to stall the server is refused quickly", async () => {
     const shape = { polys, mode: "natural", colours: ["#000000"], outside: "white", soft: "#ffffff" };
     for (const [cols, rows] of [[40, 40], [100, 100], [400, 30]]) {
       const body = shapeUpload(shape, cols, rows);
-      const began = performance.now();
+      const began = cpuMs();
       assert.throws(() => checkUpload(body), /couldn't be read/);
-      assert.ok(performance.now() - began < 500, `${numbers} on ${cols} x ${rows}`);
+      assert.ok(cpuMs() - began < 500, `${numbers} on ${cols} x ${rows}`);
     }
   }
 });
