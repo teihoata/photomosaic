@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PHONE_CANVAS_PIXELS } from "../web/js/print-size.js";
-import { browserType, skip, LIMIT, waitForSave, withStudio, openStudio, watchErrors } from "./browser.js";
+import { browserType, skip, LIMIT, revealOffered, waitForSave, withStudio, openStudio, watchErrors } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 const CAPTION = "Māori whānau at Ōhope";
@@ -108,15 +108,13 @@ test("the main path works at phone size, by touch", { skip, timeout: 600_000 }, 
   await fits("caption");
 
   step("a reveal clip");
-  if (await page.isVisible("#revealBtn")) {
+  if (await revealOffered(t, page)) {
     await tap("#revealBtn");
     await tap("#revealMakeBtn");
     await page.waitForSelector("#revealDone:not([hidden])");
     await shot("reveal");
     await fits("reveal");
     await tap("#revealCloseBtn");
-  } else {
-    t.diagnostic("no reveal clips: this browser can't record video");
   }
 
   step("exporting");

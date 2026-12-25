@@ -3,6 +3,7 @@
  *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test
  * BROWSER=firefox or webkit runs them in that browser instead of Chromium.
  */
+import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -89,6 +90,20 @@ export async function withStudio(t, work) {
     t.signal.removeEventListener("abort", stuck);
     await close();
   }
+}
+
+/**
+ * Whether the studio offers reveal clips here. Only Playwright's WebKit on Linux
+ * may not, having nothing to record video with (Safari itself has), and then the
+ * page has to say so. Anywhere else a missing button is a failure.
+ */
+export async function revealOffered(t, page) {
+  if (await page.isVisible("#revealBtn")) return true;
+  assert.equal(browserType.name(), "webkit", "no reveal clip button");
+  assert.equal(await page.evaluate(() => typeof MediaRecorder), "undefined", "no reveal clip button, though this browser records");
+  assert.equal(await page.isVisible("#revealOff"), true);
+  t.diagnostic("Reveal clip not tested: this WebKit has no MediaRecorder");
+  return false;
 }
 
 /**

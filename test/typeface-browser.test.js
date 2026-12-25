@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "../server/src/node.js";
-import { skip, launchBrowser } from "./browser.js";
+import { skip, launchBrowser, revealOffered } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 const CAPTION = "Māori whānau: ĀĒĪŌŪ āēīōū";
@@ -88,7 +88,7 @@ async function openSaved(browser, file) {
   return { page, context, done: () => assert.deepEqual({ outside, refused }, { outside: [], refused: [] }) };
 }
 
-test("canvases and saved files use the studio's typeface", { skip, timeout: 240000 }, () =>
+test("canvases and saved files use the studio's typeface", { skip, timeout: 240000 }, (t) =>
   withStudio(async ({ page, browser }) => {
     await captionedMosaic(page);
     await allReady(page, "whānau");
@@ -111,14 +111,16 @@ test("canvases and saved files use the studio's typeface", { skip, timeout: 2400
     await page.waitForSelector("#outputs a.download.primary", { timeout: 120000 });
     await allReady(page, "whānau");
 
-    await page.click("#revealBtn");
-    await page.selectOption("#revealLength", { index: 0 });
-    await page.click("#revealMakeBtn");
-    await page.waitForSelector("#revealDone:not([hidden])", { timeout: 90000 });
-    await allReady(page, "mosaic.marcusball.nz", "Spline Sans Mono");
-    // The dialog shifts as the clip loads into it, so a click aimed at the button can miss.
-    await page.dispatchEvent("#revealCloseBtn", "click");
-    await page.waitForSelector("#revealDialog:not([open])", { state: "attached" });
+    if (await revealOffered(t, page)) {
+      await page.click("#revealBtn");
+      await page.selectOption("#revealLength", { index: 0 });
+      await page.click("#revealMakeBtn");
+      await page.waitForSelector("#revealDone:not([hidden])", { timeout: 90000 });
+      await allReady(page, "mosaic.marcusball.nz", "Spline Sans Mono");
+      // The dialog shifts as the clip loads into it, so a click aimed at the button can miss.
+      await page.dispatchEvent("#revealCloseBtn", "click");
+      await page.waitForSelector("#revealDialog:not([open])", { state: "attached" });
+    }
 
     await page.click("#exploreBtn");
     await page.waitForFunction(() => !document.querySelector("#exploreMakeBtn").disabled);
