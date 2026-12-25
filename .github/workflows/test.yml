@@ -1,0 +1,99 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Every push to main runs.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # Not a dependency of the project: installed outside the repo, only here.
+  PLAYWRIGHT_VERSION: 1.66.1
+
+jobs:
+  # Which test jobs to run. Firefox and WebKit need test/browser.js, which picks
+  # the browser from BROWSER; without it they would only run Chromium again.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: plan
+        run: |
+          if [ -f test/browser.js ]; then
+            echo 'suites=["node","chromium","firefox","webkit"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'suites=["node","chromium"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Install Playwright and ${{ matrix.suite }}
+        if: matrix.suite != 'node'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-save "playwright@$PLAYWRIGHT_VERSION"
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps ${{ matrix.suite }}
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
+
+      # Browser tests are test/*-browser.test.js; everything else is "node".
+      # Any skipped test fails the job, so a missing browser or library can't
+      # look like a pass. The one exception: a test that says "Chromium only".
+      - name: Run the tests
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results/shots"
+          if [ "$SUITE" = node ]; then
+            files=$(ls test/*.test.js | grep -v -- '-browser\.test\.js$')
+          else
+            files=$(ls test/*-browser.test.js)
+            export BROWSER="$SUITE" SHOTS="$RUNNER_TEMP/results/shots"
+          fi
+          tap="$RUNNER_TEMP/results/$SUITE.tap"
+          status=0
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination="$tap" $files || status=$?
+
+          { echo "### $SUITE"; grep -E '^# (tests|pass|fail|cancelled|skipped) ' "$tap" | sed 's/^# /- /'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          skipped=$(grep -E '# SKIP' "$tap" || true)
+          if [ "$SUITE" = firefox ] || [ "$SUITE" = webkit ]; then
+            skipped=$(echo "$skipped" | grep -v '# SKIP Chromium only$' || true)
+          fi
+          if [ -n "$skipped" ]; then
+            echo "::error::Tests were skipped in CI"
+            echo "$skipped"
+            exit 1
+          fi
+          exit "$status"
+
+      # The repository is public: the tests only use drawn and demo pictures.
+      - name: Keep the results and screenshots
+        if: always() && matrix.suite != 'node'
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.suite }}
+          path: ${{ runner.temp }}/results
+          retention-days: 14
