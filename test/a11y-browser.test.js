@@ -2,6 +2,7 @@
  * The studio by keyboard: names, where focus goes, what is announced, large
  * text, and what a page that didn't finish loading says. Needs Playwright:
  *   PLAYWRIGHT_MODULE=/path/to/node_modules/playwright npm test
+ * BROWSER=firefox runs them in Firefox instead of Chromium.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,24 +10,25 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "../server/src/node.js";
 
-async function findChromium() {
+const engine = process.env.BROWSER || "chromium";
+async function findBrowser() {
   const at = process.env.PLAYWRIGHT_MODULE;
   try {
     const found = await import(at ? pathToFileURL(path.join(at, "index.mjs")).href : "playwright");
-    return found.chromium ?? found.default?.chromium;
+    return found[engine] ?? found.default?.[engine];
   } catch {
     return null;
   }
 }
-const chromium = await findChromium();
-const skip = !chromium && "Playwright isn't installed";
+const browserType = await findBrowser();
+const skip = !browserType && "Playwright isn't installed";
 
-async function withStudio(work) {
+async function withStudio(work, launch = {}) {
   const server = createServer({ staticDir: "web" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   let browser;
   try {
-    browser = await chromium.launch();
+    browser = await browserType.launch(launch);
     await work(browser, `http://127.0.0.1:${server.address().port}`);
   } finally {
     await browser?.close();
@@ -132,12 +134,17 @@ test("focus stays put through working, dialogs and lists, and results are said",
     assert.notEqual(await focused(page), "buildUndoBtn");
   }));
 
+// Twice the browser's text size, which is what the em media queries follow.
+// Playwright's WebKit has no setting for it, so there the sizes are the usual ones.
+const bigText = engine === "firefox" ? { firefoxUserPrefs: { "font.size.variable.x-western": 32 } } : {};
+
 test("nothing scrolls sideways at 320 wide with text twice the size", { skip, timeout: 300_000 }, () =>
   withStudio(async (browser, origin) => {
     const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
     page.setDefaultTimeout(120_000);
-    await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+    if (engine === "chromium") await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
     await page.goto(origin);
+    if (engine !== "webkit") assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "32px");
     const spill = () => page.evaluate(() => {
       const box = document.querySelector("dialog[open]") ?? document.documentElement;
       return box.scrollWidth - box.clientWidth;
@@ -163,7 +170,7 @@ test("nothing scrolls sideways at 320 wide with text twice the size", { skip, ti
     await press(page, "#make-build", "Space");
     await page.waitForSelector("#buildList button");
     assert.equal(await spill(), 0, "build");
-  }));
+  }, bigText));
 
 test("the saved files keep the keyboard's place, and the gift keeps still when asked", { skip, timeout: 600_000 }, () =>
   withStudio(async (browser, origin) => {
