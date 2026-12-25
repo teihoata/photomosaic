@@ -134,3 +134,78 @@ export function chooseClipType(isSupported, big = false) {
   const mimeType = typeof isSupported === "function" && (big ? BIG_TYPES : TYPES).find((type) => isSupported(type));
   return mimeType ? { mimeType, ext: mimeType.startsWith("video/mp4") ? "mp4" : "webm" } : null;
 }
+
+// --- Frames kept -----------------------------------------------------------
+
+/**
+ * A recorder that can't keep up leaves frames out without saying so, so they are
+ * counted in the finished file. Below this share of them the clip may look jerky.
+ */
+const ENOUGH_FRAMES = 0.75;
+
+/** WebM: Segment, Cluster and BlockGroup hold others; each SimpleBlock or Block is a frame. */
+const WEBM_HOLDERS = [0x18538067, 0x1f43b675, 0xa0];
+const WEBM_FRAMES = [0xa3, 0xa1];
+
+function webmFrames(bytes) {
+  let at = 0;
+  let frames = 0;
+  // EBML numbers say their own length in the leading bits. All ones means "until the end".
+  const read = (marked) => {
+    const first = bytes[at];
+    const length = Math.clz32(first) - 23;
+    let value = marked ? first : first & (0xff >> length);
+    let unknown = value === 0xff >> length;
+    for (let i = 1; i < length; i++) {
+      value = value * 256 + bytes[at + i];
+      unknown &&= bytes[at + i] === 0xff;
+    }
+    at += length;
+    return !marked && unknown ? -1 : value;
+  };
+  while (at < bytes.length) {
+    if (!bytes[at]) return 0;
+    const id = read(true);
+    const size = read(false);
+    if (WEBM_HOLDERS.includes(id)) continue;
+    if (size < 0) return 0;
+    if (WEBM_FRAMES.includes(id)) frames++;
+    at += size;
+  }
+  return frames;
+}
+
+/** MP4: a fragment's `trun` says how many samples it holds; a plain file's `stsz` does. */
+function mp4Frames(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const holders = ["moov", "trak", "mdia", "minf", "stbl", "moof", "traf"];
+  let at = 0;
+  let frames = 0;
+  while (at + 8 <= bytes.length) {
+    const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    let size = view.getUint32(at);
+    let head = 8;
+    if (size === 1) [size, head] = [Number(view.getBigUint64(at + 8)), 16];
+    if (holders.includes(type)) {
+      at += head;
+      continue;
+    }
+    if (size < head) break;
+    if (type === "trun") frames += view.getUint32(at + head + 4);
+    if (type === "stsz") frames += view.getUint32(at + head + 8);
+    at += size;
+  }
+  return frames;
+}
+
+/** How many frames a recorded clip holds, or null if the file can't be read. */
+export function countFrames(bytes) {
+  try {
+    const webm = bytes[0] === 0x1a && bytes[1] === 0x45;
+    return (webm ? webmFrames(bytes) : mp4Frames(bytes)) || null;
+  } catch {
+    return null;
+  }
+}
+
+export const lostFrames = (kept, made) => kept !== null && kept < made * ENOUGH_FRAMES;

@@ -7,8 +7,8 @@ import { drawCaption } from "./layout.js";
 import { hitTile, nearestShown, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
 import { FIT } from "./viewer.js";
 import {
-  FPS, MARK_STRIP, SHAPES, cameraAt, chooseClipType, defaultCell, endView, frameCount, levelFor, levelPlan,
-  startView, viewRect,
+  FPS, MARK_STRIP, SHAPES, cameraAt, chooseClipType, countFrames, defaultCell, endView, frameCount, levelFor, levelPlan,
+  lostFrames, startView, viewRect,
 } from "./reveal.js";
 
 const BACKDROP = "#141414";
@@ -262,6 +262,9 @@ export function createRevealDialog(els, scene) {
         ctx.restore();
       };
       const blob = await record(canvas, (scale > 1 && clipSupport(true)) || type, total, draw, signal, (n) => progress("Recording. Keep this page open…", 0.3 + n * 0.7), 8_000_000 * scale * scale);
+      const kept = countFrames(new Uint8Array(await blob.arrayBuffer()));
+      signal.throwIfAborted();
+      els.revealChoppy.hidden = !lostFrames(kept, total);
       const ext = blob.type === "video/mp4" ? "mp4" : "webm";
       file = new File([blob], `mosaic-reveal${scale > 1 ? "-4k" : ""}.${ext}`, { type: blob.type });
       url = URL.createObjectURL(blob);

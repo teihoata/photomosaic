@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   FPS, LENGTHS, MARK_STRIP, SHAPES, STORED_PX, cameraAt, chooseClipType, defaultCell, endView, frameCount, levelFor,
-  levelPlan, progressAt, startView, viewRect,
+  levelPlan, progressAt, startView, viewRect, countFrames, lostFrames,
 } from "../web/js/reveal.js";
 import { pageLayout } from "../web/js/layout.js";
 
@@ -93,4 +93,31 @@ test("MP4 where the browser can, WebM otherwise, nothing when neither", () => {
   assert.deepEqual(chooseClipType((t) => t.startsWith("video/webm")), { mimeType: "video/webm;codecs=vp9", ext: "webm" });
   assert.equal(chooseClipType(() => false), null);
   assert.equal(chooseClipType(undefined), null);
+});
+
+/** A WebM as a recorder writes it: its Segment and Clusters don't say how long they are. */
+function webm(frames) {
+  const open = [0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+  const block = [0xa3, 0x84, 0x81, 0, 0, 0x80];
+  const cluster = [0x1f, 0x43, 0xb6, 0x75, ...open, 0xe7, 0x81, 0, ...Array(frames).fill(block).flat()];
+  return new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67, ...open, ...cluster, ...cluster]);
+}
+
+/** A fragmented MP4: two fragments of `frames` samples each. */
+function mp4(frames) {
+  const box = (type, ...inside) => {
+    const body = inside.flat();
+    return [0, 0, 0, body.length + 8, ...Buffer.from(type), ...body];
+  };
+  const fragment = box("moof", box("traf", box("trun", [0, 0, 0, 0, 0, 0, 0, frames])));
+  return new Uint8Array([...box("ftyp", [0, 0, 0, 0]), ...fragment, ...box("mdat", [1, 2, 3]), ...fragment]);
+}
+
+test("the frames a recording kept are counted, and only a big loss is mentioned", () => {
+  assert.equal(countFrames(webm(30)), 60);
+  assert.equal(countFrames(mp4(30)), 60);
+  assert.equal(countFrames(new Uint8Array([1, 2, 3])), null);
+  assert.equal(lostFrames(120, 210), true);
+  assert.equal(lostFrames(207, 210), false);
+  assert.equal(lostFrames(null, 210), false);
 });
