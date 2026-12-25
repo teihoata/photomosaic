@@ -81,6 +81,8 @@ test("a stored present has an unguessable id, a secret key and 30 days", async (
   assert.ok(html.includes("For Zebedee") && html.includes("until 23/01/2027"));
   assert.ok(html.includes("&lt;b&gt;hello&lt;/b&gt;") && !html.includes("<b>hello</b>"));
   assert.match(html, /<title>A present for you<\/title>/);
+  assert.match(html, /@font-face\{font-family:"Newsreader";src:url\(data:font\/woff2;base64,/, "the typeface travels with the page");
+  assert.match(res.headers.get("content-security-policy"), /font-src data:;/);
 });
 
 test("uploads need consent and may only hold what a present holds", async (t) => {
