@@ -77,7 +77,7 @@ const STYLE = `
 #present .lid{transition:transform .6s ease-in,opacity .6s ease-in;transform-origin:50% 100%}
 #present.open .lid{transform:translateY(-60px) rotate(-14deg);opacity:0}
 #momentImage{display:block;width:min(100%,56vh);aspect-ratio:1;object-fit:cover;margin:0 auto;border:6px solid #f6f1e7}
-#momentCaption{min-height:1.6em;font-size:1.25rem;margin:.8rem 0 .4rem;overflow-wrap:anywhere;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif}
+#momentCaption{min-height:1.6em;font-size:1.25rem;margin:.8rem 0 .4rem;overflow-wrap:anywhere;font-size-adjust:none}
 #momentCount{font-size:.85rem;color:#cfc6b4;margin:0 0 .8rem}
 #flight{position:absolute;inset:0;width:100%;height:100%}
 #skipBtn{position:absolute;right:.75rem;bottom:max(.75rem,env(safe-area-inset-bottom));background:rgba(20,20,20,.75)}
@@ -118,15 +118,16 @@ ${gift.from ? `<p class="giftFrom">With love from ${escapeText(gift.from)}</p>` 
  * The whole gift page.
  * @param {object} p manifest, still, target, script as for buildHtml (script
  *   bundles GIFT_MODULES); gift from cleanGift(); lasts: how long it works;
- *   makeUrl: where "make one for someone" goes
+ *   font: the typeface as a data URI, as for buildHtml; makeUrl: where "make one for someone" goes
  */
-export function buildGiftHtml({ manifest, still, target, script, gift, lasts, makeUrl = SITE_URL }) {
+export function buildGiftHtml({ manifest, still, target, script, gift, lasts, makeUrl = SITE_URL, font = "" }) {
   const html = buildHtml({
     // The tab title has no name in it: titles end up in histories and previews.
     manifest: { ...manifest, title: "A present for you", gift: { start: gift.start, moments: gift.moments, lasts, makeUrl } },
     still,
     target,
     script,
+    font,
     gift: { style: STYLE, cover: cover(gift, lasts) },
   });
   return html.replace('<meta name="referrer"', '<meta name="robots" content="noindex, nofollow">\n<meta name="referrer"');

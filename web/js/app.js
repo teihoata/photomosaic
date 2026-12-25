@@ -28,7 +28,7 @@ import { FIT, clampView, maxScale, panBy, reveal, visibleCells, zoomAt } from ".
 import { attachGestures } from "./gestures.js";
 import { CENTRED, clampCrop, cropRect, dragCrop, zoomCrop } from "./crop.js";
 import { nextBestTile } from "./match.js";
-import { DEFAULT_BORDER_MM, drawCaption, pageLayout } from "./layout.js";
+import { DEFAULT_BORDER_MM, MONO_FONT, drawCaption, pageLayout, whenFontReady } from "./layout.js";
 import { BUDGET, createProjectStore, serialise, tileKey } from "./project-store.js";
 import { createRevealDialog } from "./reveal-ui.js";
 import { createExploreDialog } from "./explore-ui.js";
@@ -134,6 +134,16 @@ function escapeHtml(s) {
 const num = (n) => n.toLocaleString("en-NZ");
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 const messageOf = (err) => (err && err.message ? err.message : String(err));
+
+// Captions and labels drawn on canvases wait for their typeface.
+let captionReady = false;
+const fontsReady = Promise.all([whenFontReady(), whenFontReady(MONO_FONT)]).then(() => {
+  captionReady = true;
+  redrawCaption();
+});
+// One that arrives after we stopped waiting still gets drawn.
+document.fonts?.addEventListener("loadingdone", () => captionReady && redrawCaption());
+
 const isBusy = () => Boolean(state.importing || state.exporting);
 
 function formatBytes(n) {
@@ -1300,6 +1310,12 @@ function renderTarget() {
     state.shapeOn && !state.showTarget ? "<i>Your shape</i>, ready for photos." : "<i>Your main photo</i>, as it will be cropped.";
 }
 
+function redrawCaption() {
+  if (!state.target || !layout().caption) return;
+  if (state.showTarget) renderTarget();
+  else drawPreview();
+}
+
 /** White page and caption around the mosaic; nothing at all when there is no border. */
 function drawBorder(ctx, page, W, H, view = FIT) {
   if (page.style === "none") return;
@@ -1307,7 +1323,8 @@ function drawBorder(ctx, page, W, H, view = FIT) {
   ctx.setTransform((W * view.scale) / page.width, 0, 0, (H * view.scale) / page.height, -view.x * view.scale * W, -view.y * view.scale * H);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, page.width, page.height);
-  drawCaption(ctx, page.caption, state.caption);
+  // Not before the typeface is ready: it is redrawn then.
+  if (captionReady) drawCaption(ctx, page.caption, state.caption);
   ctx.restore();
 }
 
@@ -2107,8 +2124,9 @@ function wireWall() {
     });
     els.wallMeta.textContent = `${state.size.label} print above a 160 cm sideboard. Screen colours and paper differ a little.`;
   };
-  els.wallBtn.addEventListener("click", () => {
-    if (isBusy() || !hasCurrentSolution()) return;
+  els.wallBtn.addEventListener("click", async () => {
+    await fontsReady;
+    if (isBusy() || !hasCurrentSolution() || els.wallDialog.open) return;
     picture = wallPicture();
     draw();
     els.wallDialog.showModal();

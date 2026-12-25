@@ -5,7 +5,7 @@ import {
 import { cellEdges } from "./print-size.js";
 import { tilesIn } from "./tiling.js";
 import { setJpegDpi } from "./jpeg-dpi.js";
-import { drawCaption, pageLayout } from "./layout.js";
+import { drawCaption, pageLayout, whenFontReady } from "./layout.js";
 import { paintShape } from "./shape-paint.js";
 
 const DECODED_MAX = 320;
@@ -168,6 +168,7 @@ export async function renderOutputs({ target, crop, tiles, solved, size, border,
       await step(`Placing tiles… ${Math.round((end / urows) * 100)}%`, 2 + (end / urows) * 68);
     }
 
+    if (page.caption) await whenFontReady();
     drawCaption(full.ctx, page.caption, caption);
 
     const results = [];

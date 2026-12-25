@@ -5,7 +5,7 @@
 import {
   canvasToBlob, closeIfPossible, decodeImage, drawCover, finishCellData, makeCanvas, prepareTileImage, yieldToBrowser,
 } from "./imaging.js";
-import { drawCaption } from "./layout.js";
+import { drawCaption, whenFontReady } from "./layout.js";
 import { paintShape } from "./shape-paint.js";
 import { bundleModules } from "./explore-pack.js";
 
@@ -24,6 +24,23 @@ export const dataUri = (blob) =>
     reader.onerror = () => reject(new Error("Couldn't read a photo."));
     reader.readAsDataURL(blob);
   });
+
+let fontData = null;
+
+/** The typeface the saved files carry, as a data URI; "" if it can't be had, and they use a fallback. */
+export function loadFontData() {
+  fontData ??= fetch(new URL("../fonts/newsreader.woff2", import.meta.url), { signal: AbortSignal.timeout?.(15000) })
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`Font: HTTP ${res.status}`);
+      return dataUri(new Blob([await res.arrayBuffer()], { type: "font/woff2" }));
+    })
+    .catch((err) => {
+      console.warn("Couldn't load the typeface:", err?.message || err);
+      fontData = null; // try again next time
+      return "";
+    });
+  return fontData;
+}
 
 export const formatMb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
 
@@ -90,6 +107,7 @@ export async function renderPictures(scene, step) {
   const sctx = sheet.getContext("2d");
   sctx.fillStyle = "#ffffff";
   sctx.fillRect(0, 0, sheet.width, sheet.height);
+  if (page.caption) await whenFontReady();
   sctx.save();
   sctx.scale(k, k);
   drawCaption(sctx, page.caption, caption);
