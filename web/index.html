@@ -65,8 +65,8 @@
   <fieldset class="choice make-choice">
     <legend class="sr">What to make from your photo</legend>
     <div class="segments two">
-      <label for="make-mosaic"><input type="radio" name="make" id="make-mosaic" value="mosaic" checked data-lock><span>Photo mosaic<small>made of your photos</small></span></label>
-      <label for="make-build"><input type="radio" name="make" id="make-build" value="build" data-lock><span>Build it<small>studs, beads, dots or stitches</small></span></label>
+      <label for="make-mosaic"><input autocomplete="off" type="radio" name="make" id="make-mosaic" value="mosaic" checked data-lock><span>Photo mosaic<small>made of your photos</small></span></label>
+      <label for="make-build"><input autocomplete="off" type="radio" name="make" id="make-build" value="build" data-lock><span>Build it<small>studs, beads, dots or stitches</small></span></label>
     </div>
   </fieldset>
 
@@ -77,38 +77,38 @@
         <fieldset class="choice start-choice" id="startChoice">
           <legend class="sr">What the mosaic looks like</legend>
           <div class="segments two">
-            <label for="start-portrait"><input type="radio" name="start" id="start-portrait" value="portrait" checked data-lock><span>Portrait</span></label>
-            <label for="start-shape"><input type="radio" name="start" id="start-shape" value="shape" data-lock><span>Shape</span></label>
+            <label for="start-portrait"><input autocomplete="off" type="radio" name="start" id="start-portrait" value="portrait" checked data-lock><span>Portrait</span></label>
+            <label for="start-shape"><input autocomplete="off" type="radio" name="start" id="start-shape" value="shape" data-lock><span>Shape</span></label>
           </div>
         </fieldset>
         <div id="shapeFields" class="ctrl" hidden>
           <fieldset class="choice">
             <legend class="sr">Kind of shape</legend>
             <div class="segments two">
-              <label for="shape-text"><input type="radio" name="shapeKind" id="shape-text" value="text" checked data-lock><span>Number or word</span></label>
-              <label for="shape-figure"><input type="radio" name="shapeKind" id="shape-figure" value="figure" data-lock><span>Picture</span></label>
+              <label for="shape-text"><input autocomplete="off" type="radio" name="shapeKind" id="shape-text" value="text" checked data-lock><span>Number or word</span></label>
+              <label for="shape-figure"><input autocomplete="off" type="radio" name="shapeKind" id="shape-figure" value="figure" data-lock><span>Picture</span></label>
             </div>
           </fieldset>
           <div id="shapeTextFields">
             <label for="shapeText">Your number or word</label>
             <input type="text" id="shapeText" value="50" maxlength="14" autocomplete="off" data-lock>
             <label for="shapeFont">Font</label>
-            <select id="shapeFont" data-lock></select>
+            <select autocomplete="off" id="shapeFont" data-lock></select>
           </div>
           <fieldset id="shapeFigureFields" class="choice" hidden>
             <legend class="sr">Picture</legend>
             <div class="figures">
-              <label for="figure-heart"><input type="radio" name="figure" id="figure-heart" value="heart" checked data-lock><span><svg viewBox="40 40 920 860" aria-hidden="true"><path d="M500 900C440 840 60 620 40 330C25 140 165 40 295 40C390 40 465 100 500 180C535 100 610 40 705 40C835 40 975 140 960 330C940 620 560 840 500 900Z"/></svg><em>Heart</em></span></label>
-              <label for="figure-star"><input type="radio" name="figure" id="figure-star" value="star" data-lock><span><svg viewBox="24 0 952 905" aria-hidden="true"><path d="M500 0L639 309L976 345L724 573L794 905L500 736L206 905L276 573L24 345L361 309Z"/></svg><em>Star</em></span></label>
-              <label for="figure-circle"><input type="radio" name="figure" id="figure-circle" value="circle" data-lock><span><svg viewBox="0 0 1000 1000" aria-hidden="true"><path d="M1000 500C1000 776.1500000000001 776.1500000000001 1000 500 1000C223.84999999999997 1000 0 776.1500000000001 0 500C0 223.84999999999997 223.84999999999997 0 500 0C776.1500000000001 0 1000 223.84999999999997 1000 500Z"/></svg><em>Circle</em></span></label>
-              <label for="figure-house"><input type="radio" name="figure" id="figure-house" value="house" data-lock><span><svg viewBox="15 30 970 910" aria-hidden="true"><path d="M500 30L690 195L690 80L830 80L830 318L985 455L860 455L860 940L590 940L590 660L410 660L410 940L140 940L140 455L15 455Z"/></svg><em>House</em></span></label>
-              <label for="figure-paw"><input type="radio" name="figure" id="figure-paw" value="paw" data-lock><span><svg viewBox="13 45 974 906" aria-hidden="true"><path d="M500 470C640 470 700 580 790 680C880 780 860 940 720 950C630 958 580 900 500 900C420 900 370 958 280 950C140 940 120 780 210 680C300 580 360 470 500 470ZM237 455C237 535.0835 186.8576 600 125 600C63.142399999999995 600 13 535.0835 13 455C13 374.9165 63.142399999999995 310 125 310C186.8576 310 237 374.9165 237 455ZM467 210C467 301.1295 412.3806 375 345 375C277.6194 375 223 301.1295 223 210C223 118.87049999999999 277.6194 45 345 45C412.3806 45 467 118.87049999999999 467 210ZM777 210C777 301.1295 722.3806 375 655 375C587.6194 375 533 301.1295 533 210C533 118.87049999999999 587.6194 45 655 45C722.3806 45 777 118.87049999999999 777 210ZM987 455C987 535.0835 936.8576 600 875 600C813.1424 600 763 535.0835 763 455C763 374.9165 813.1424 310 875 310C936.8576 310 987 374.9165 987 455Z"/></svg><em>Paw</em></span></label>
-              <label for="figure-nz"><input type="radio" name="figure" id="figure-nz" value="nz" data-lock><span><svg viewBox="35 42 908 1285" aria-hidden="true"><path d="M501.0 43.0L528.8 42.0L525.0 62.0L547.5 82.0L566.3 98.0L607.5 118.0L624.8 118.0L626.2 145.0L643.5 185.0L656.3 225.0L661.5 260.0L657.0 285.0L675.0 290.0L697.5 300.0L702.0 320.0L715.5 310.0L709.5 275.0L699.0 248.0L731.3 270.0L742.5 315.0L761.3 362.0L810.0 390.0L847.5 400.0L892.5 372.0L907.5 355.0L942.0 369.0L927.0 435.0L924.0 465.0L900.0 475.0L897.0 525.0L885.0 527.0L881.3 507.0L855.0 506.0L821.2 545.0L832.5 565.0L813.7 600.0L795.0 645.0L768.8 690.0L746.2 725.0L697.5 761.0L682.5 742.0L664.5 735.0L646.5 730.0L673.5 685.0L690.0 648.0L690.0 622.0L675.0 595.0L645.0 582.0L615.0 560.0L582.0 528.0L603.8 502.0L645.0 482.0L654.0 430.0L660.0 380.0L652.5 335.0L637.5 305.0L613.5 240.0L588.7 200.0L555.0 152.0L532.5 118.0L523.5 75.0ZM501.0 650.0L526.5 654.0L501.0 656.0L513.0 682.0L528.8 700.0L546.0 727.0L581.3 698.0L592.5 674.0L598.5 695.0L625.5 702.0L622.5 725.0L606.0 745.0L621.0 773.0L600.0 800.0L577.5 842.0L547.5 892.0L505.5 922.0L505.5 955.0L532.5 972.0L526.5 990.0L487.5 984.0L435.0 1010.0L394.5 1040.0L387.0 1090.0L372.0 1112.0L354.0 1175.0L355.5 1190.0L318.8 1196.0L285.0 1245.0L225.0 1267.0L176.2 1256.0L157.5 1236.0L127.5 1220.0L105.0 1228.0L49.5 1220.0L34.5 1195.0L54.0 1160.0L75.0 1114.0L112.5 1072.0L150.0 1034.0L202.5 996.0L277.5 955.0L322.5 914.0L375.0 870.0L391.5 842.0L400.5 800.0L411.0 776.0L456.0 742.0L459.0 690.0L483.7 660.0ZM132.0 1274.0L166.5 1286.0L162.0 1308.0L136.5 1327.0L112.5 1320.0L124.5 1296.0Z"/></svg><em>New Zealand</em></span></label>
+              <label for="figure-heart"><input autocomplete="off" type="radio" name="figure" id="figure-heart" value="heart" checked data-lock><span><svg viewBox="40 40 920 860" aria-hidden="true"><path d="M500 900C440 840 60 620 40 330C25 140 165 40 295 40C390 40 465 100 500 180C535 100 610 40 705 40C835 40 975 140 960 330C940 620 560 840 500 900Z"/></svg><em>Heart</em></span></label>
+              <label for="figure-star"><input autocomplete="off" type="radio" name="figure" id="figure-star" value="star" data-lock><span><svg viewBox="24 0 952 905" aria-hidden="true"><path d="M500 0L639 309L976 345L724 573L794 905L500 736L206 905L276 573L24 345L361 309Z"/></svg><em>Star</em></span></label>
+              <label for="figure-circle"><input autocomplete="off" type="radio" name="figure" id="figure-circle" value="circle" data-lock><span><svg viewBox="0 0 1000 1000" aria-hidden="true"><path d="M1000 500C1000 776.1500000000001 776.1500000000001 1000 500 1000C223.84999999999997 1000 0 776.1500000000001 0 500C0 223.84999999999997 223.84999999999997 0 500 0C776.1500000000001 0 1000 223.84999999999997 1000 500Z"/></svg><em>Circle</em></span></label>
+              <label for="figure-house"><input autocomplete="off" type="radio" name="figure" id="figure-house" value="house" data-lock><span><svg viewBox="15 30 970 910" aria-hidden="true"><path d="M500 30L690 195L690 80L830 80L830 318L985 455L860 455L860 940L590 940L590 660L410 660L410 940L140 940L140 455L15 455Z"/></svg><em>House</em></span></label>
+              <label for="figure-paw"><input autocomplete="off" type="radio" name="figure" id="figure-paw" value="paw" data-lock><span><svg viewBox="13 45 974 906" aria-hidden="true"><path d="M500 470C640 470 700 580 790 680C880 780 860 940 720 950C630 958 580 900 500 900C420 900 370 958 280 950C140 940 120 780 210 680C300 580 360 470 500 470ZM237 455C237 535.0835 186.8576 600 125 600C63.142399999999995 600 13 535.0835 13 455C13 374.9165 63.142399999999995 310 125 310C186.8576 310 237 374.9165 237 455ZM467 210C467 301.1295 412.3806 375 345 375C277.6194 375 223 301.1295 223 210C223 118.87049999999999 277.6194 45 345 45C412.3806 45 467 118.87049999999999 467 210ZM777 210C777 301.1295 722.3806 375 655 375C587.6194 375 533 301.1295 533 210C533 118.87049999999999 587.6194 45 655 45C722.3806 45 777 118.87049999999999 777 210ZM987 455C987 535.0835 936.8576 600 875 600C813.1424 600 763 535.0835 763 455C763 374.9165 813.1424 310 875 310C936.8576 310 987 374.9165 987 455Z"/></svg><em>Paw</em></span></label>
+              <label for="figure-nz"><input autocomplete="off" type="radio" name="figure" id="figure-nz" value="nz" data-lock><span><svg viewBox="35 42 908 1285" aria-hidden="true"><path d="M501.0 43.0L528.8 42.0L525.0 62.0L547.5 82.0L566.3 98.0L607.5 118.0L624.8 118.0L626.2 145.0L643.5 185.0L656.3 225.0L661.5 260.0L657.0 285.0L675.0 290.0L697.5 300.0L702.0 320.0L715.5 310.0L709.5 275.0L699.0 248.0L731.3 270.0L742.5 315.0L761.3 362.0L810.0 390.0L847.5 400.0L892.5 372.0L907.5 355.0L942.0 369.0L927.0 435.0L924.0 465.0L900.0 475.0L897.0 525.0L885.0 527.0L881.3 507.0L855.0 506.0L821.2 545.0L832.5 565.0L813.7 600.0L795.0 645.0L768.8 690.0L746.2 725.0L697.5 761.0L682.5 742.0L664.5 735.0L646.5 730.0L673.5 685.0L690.0 648.0L690.0 622.0L675.0 595.0L645.0 582.0L615.0 560.0L582.0 528.0L603.8 502.0L645.0 482.0L654.0 430.0L660.0 380.0L652.5 335.0L637.5 305.0L613.5 240.0L588.7 200.0L555.0 152.0L532.5 118.0L523.5 75.0ZM501.0 650.0L526.5 654.0L501.0 656.0L513.0 682.0L528.8 700.0L546.0 727.0L581.3 698.0L592.5 674.0L598.5 695.0L625.5 702.0L622.5 725.0L606.0 745.0L621.0 773.0L600.0 800.0L577.5 842.0L547.5 892.0L505.5 922.0L505.5 955.0L532.5 972.0L526.5 990.0L487.5 984.0L435.0 1010.0L394.5 1040.0L387.0 1090.0L372.0 1112.0L354.0 1175.0L355.5 1190.0L318.8 1196.0L285.0 1245.0L225.0 1267.0L176.2 1256.0L157.5 1236.0L127.5 1220.0L105.0 1228.0L49.5 1220.0L34.5 1195.0L54.0 1160.0L75.0 1114.0L112.5 1072.0L150.0 1034.0L202.5 996.0L277.5 955.0L322.5 914.0L375.0 870.0L391.5 842.0L400.5 800.0L411.0 776.0L456.0 742.0L459.0 690.0L483.7 660.0ZM132.0 1274.0L166.5 1286.0L162.0 1308.0L136.5 1327.0L112.5 1320.0L124.5 1296.0Z"/></svg><em>New Zealand</em></span></label>
             </div>
           </fieldset>
           <p id="shapeError" class="error" role="alert" hidden></p>
           <canvas id="shapePeek" class="shape-peek" width="480" height="360" role="img" aria-label="Your shape"></canvas>
-          <label class="check" for="shapePhoto"><input type="checkbox" id="shapePhoto" data-lock><span>Show a main photo inside the shape<small>Optional. The tiles form your photo, cut to the shape.</small></span></label>
+          <label class="check" for="shapePhoto"><input autocomplete="off" type="checkbox" id="shapePhoto" data-lock><span>Show a main photo inside the shape<small>Optional. The tiles form your photo, cut to the shape.</small></span></label>
         </div>
         <div id="targetBox" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop your main photo">
           <canvas id="targetThumb" width="112" height="112" aria-hidden="true" hidden></canvas>
@@ -241,51 +241,51 @@
           <fieldset class="choice" aria-describedby="buildNote">
             <legend class="sr">Craft</legend>
             <div class="segments two crafts">
-              <label for="craft-studs"><input type="radio" name="craft" id="craft-studs" checked><span>Brick studs</span></label>
-              <label for="craft-beads"><input type="radio" name="craft" id="craft-beads"><span>Fuse beads</span></label>
-              <label for="craft-dots"><input type="radio" name="craft" id="craft-dots"><span>Diamond dots</span></label>
-              <label for="craft-stitch"><input type="radio" name="craft" id="craft-stitch"><span>Cross-stitch</span></label>
+              <label for="craft-studs"><input autocomplete="off" type="radio" name="craft" id="craft-studs" checked><span>Brick studs</span></label>
+              <label for="craft-beads"><input autocomplete="off" type="radio" name="craft" id="craft-beads"><span>Fuse beads</span></label>
+              <label for="craft-dots"><input autocomplete="off" type="radio" name="craft" id="craft-dots"><span>Diamond dots</span></label>
+              <label for="craft-stitch"><input autocomplete="off" type="radio" name="craft" id="craft-stitch"><span>Cross-stitch</span></label>
             </div>
           </fieldset>
           <span id="buildNote" class="sub"></span>
           <fieldset class="choice" id="buildShapeField">
             <legend>Shape of each piece</legend>
             <div class="segments two">
-              <label for="piece-round"><input type="radio" name="piece" id="piece-round" checked><span>Round</span></label>
-              <label for="piece-square"><input type="radio" name="piece" id="piece-square"><span>Square</span></label>
+              <label for="piece-round"><input autocomplete="off" type="radio" name="piece" id="piece-round" checked><span>Round</span></label>
+              <label for="piece-square"><input autocomplete="off" type="radio" name="piece" id="piece-square"><span>Square</span></label>
             </div>
           </fieldset>
         </div>
         <div class="ctrl">
           <label for="buildBoard">Size of each board</label>
-          <select id="buildBoard"></select>
+          <select autocomplete="off" id="buildBoard"></select>
           <div class="ctrl-grid build-size">
-            <div><label for="buildAcross" id="buildAcrossLabel">Plates across</label><input type="number" id="buildAcross" min="1" max="12" step="1" inputmode="numeric"></div>
-            <div><label for="buildDown" id="buildDownLabel">Plates down</label><input type="number" id="buildDown" min="1" max="12" step="1" inputmode="numeric"></div>
+            <div><label for="buildAcross" id="buildAcrossLabel">Plates across</label><input autocomplete="off" type="number" id="buildAcross" min="1" max="12" step="1" inputmode="numeric"></div>
+            <div><label for="buildDown" id="buildDownLabel">Plates down</label><input autocomplete="off" type="number" id="buildDown" min="1" max="12" step="1" inputmode="numeric"></div>
           </div>
           <p id="buildSizeError" class="error" role="alert" hidden></p>
           <p id="buildTotal" class="wall-total"></p>
         </div>
         <div class="ctrl">
           <div class="row"><label for="buildColours">Most colours to use</label><output id="buildColoursOut" for="buildColours">24</output></div>
-          <input type="range" id="buildColours" min="8" max="40" value="24" step="1" aria-describedby="buildColoursHint">
+          <input autocomplete="off" type="range" id="buildColours" min="8" max="40" value="24" step="1" aria-describedby="buildColoursHint">
           <span id="buildColoursHint" class="sub">Fewer colours are simpler to buy and sort. More give smoother skin.</span>
         </div>
         <div class="ctrl">
           <fieldset class="choice" aria-describedby="ditherHint">
             <legend>Blend colours by mixing pieces</legend>
             <div class="segments">
-              <label for="dither-none"><input type="radio" name="dither" id="dither-none"><span>Off</span></label>
-              <label for="dither-soft"><input type="radio" name="dither" id="dither-soft" checked><span>Soft</span></label>
-              <label for="dither-full"><input type="radio" name="dither" id="dither-full"><span>Strong</span></label>
+              <label for="dither-none"><input autocomplete="off" type="radio" name="dither" id="dither-none"><span>Off</span></label>
+              <label for="dither-soft"><input autocomplete="off" type="radio" name="dither" id="dither-soft" checked><span>Soft</span></label>
+              <label for="dither-full"><input autocomplete="off" type="radio" name="dither" id="dither-full"><span>Strong</span></label>
             </div>
           </fieldset>
           <span id="ditherHint" class="sub">Off gives flat areas that are quicker to build.</span>
-          <label class="check" for="buildFaces"><input type="checkbox" id="buildFaces" checked><span>Take extra care with faces<small>More of the colours go to skin, and eyes and mouths stay crisp.</small></span></label>
+          <label class="check" for="buildFaces"><input autocomplete="off" type="checkbox" id="buildFaces" checked><span>Take extra care with faces<small>More of the colours go to skin, and eyes and mouths stay crisp.</small></span></label>
         </div>
         <div class="ctrl">
           <label for="buildPrice" id="buildPriceLabel">Price per stud (NZ$)</label>
-          <input type="number" id="buildPrice" min="0" max="1000" step="any" inputmode="decimal" aria-describedby="buildCost">
+          <input autocomplete="off" type="number" id="buildPrice" min="0" max="1000" step="any" inputmode="decimal" aria-describedby="buildCost">
           <span id="buildCost" class="sub"></span>
         </div>
       </section>
@@ -298,9 +298,9 @@
           <ul id="buildList" class="parts"></ul>
           <div id="partEdit" class="part-edit">
             <p id="partInfo" class="sub"></p>
-            <label class="check" for="partLock"><input type="checkbox" id="partLock"><span>Lock this colour<small>It stays, whatever else you change.</small></span></label>
+            <label class="check" for="partLock"><input autocomplete="off" type="checkbox" id="partLock"><span>Lock this colour<small>It stays, whatever else you change.</small></span></label>
             <label for="partInto">Merge into</label>
-            <div class="part-merge"><select id="partInto"></select><button type="button" id="partMergeBtn">Merge</button></div>
+            <div class="part-merge"><select autocomplete="off" id="partInto"></select><button type="button" id="partMergeBtn">Merge</button></div>
           </div>
         </div>
         <div class="build-title">
@@ -321,29 +321,29 @@
           <fieldset class="choice" id="kindField">
             <legend>What to make</legend>
             <div class="segments two">
-              <label for="kind-one"><input type="radio" name="kind" id="kind-one" value="one" checked data-lock><span>One frame</span></label>
-              <label for="kind-wall"><input type="radio" name="kind" id="kind-wall" value="wall" data-lock><span>Wall piece</span></label>
+              <label for="kind-one"><input autocomplete="off" type="radio" name="kind" id="kind-one" value="one" checked data-lock><span>One frame</span></label>
+              <label for="kind-wall"><input autocomplete="off" type="radio" name="kind" id="kind-wall" value="wall" data-lock><span>Wall piece</span></label>
             </div>
           </fieldset>
           <div id="wallFields" hidden>
             <span class="sub">One picture across several frames, far bigger than one print.</span>
             <div class="ctrl-grid wall-grid">
-              <div><label for="wallLayout">Panels</label><select id="wallLayout" data-lock></select></div>
-              <div><label for="wallPanel">Frame size</label><select id="wallPanel" data-lock></select></div>
-              <div><label for="wallTurn">Frames turned</label><select id="wallTurn" data-lock><option value="auto">Automatic</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
-              <div><label for="wallGap">Gap (cm)</label><input type="number" id="wallGap" min="0" max="20" step="0.5" inputmode="decimal" data-lock></div>
-              <div><label for="wallEdge">Frame edge (cm)</label><input type="number" id="wallEdge" min="0" max="10" step="0.1" inputmode="decimal" aria-describedby="wallEdgeHint" data-lock></div>
+              <div><label for="wallLayout">Panels</label><select autocomplete="off" id="wallLayout" data-lock></select></div>
+              <div><label for="wallPanel">Frame size</label><select autocomplete="off" id="wallPanel" data-lock></select></div>
+              <div><label for="wallTurn">Frames turned</label><select autocomplete="off" id="wallTurn" data-lock><option value="auto">Automatic</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
+              <div><label for="wallGap">Gap (cm)</label><input autocomplete="off" type="number" id="wallGap" min="0" max="20" step="0.5" inputmode="decimal" data-lock></div>
+              <div><label for="wallEdge">Frame edge (cm)</label><input autocomplete="off" type="number" id="wallEdge" min="0" max="10" step="0.1" inputmode="decimal" aria-describedby="wallEdgeHint" data-lock></div>
             </div>
             <span id="wallEdgeHint" class="sub">The gap is measured between the frames. The edge is the frame's own border, seen from the front. Use 0 for unframed panels. The photo behind the gaps and edges isn't printed, so lines carry on across the frames.</span>
           </div>
           <div class="ctrl-grid" id="presetFields">
             <div>
               <label for="presetSelect">Size</label>
-              <select id="presetSelect" data-lock></select>
+              <select autocomplete="off" id="presetSelect" data-lock></select>
             </div>
             <div id="orientationField">
               <label for="orientationSelect">Orientation</label>
-              <select id="orientationSelect" data-lock>
+              <select autocomplete="off" id="orientationSelect" data-lock>
                 <option value="auto">Match my photo</option>
                 <option value="portrait">Portrait</option>
                 <option value="landscape">Landscape</option>
@@ -352,10 +352,10 @@
           </div>
           <fieldset id="customSize" class="custom" hidden>
             <legend class="sr">Custom size</legend>
-            <div><label for="customW">Width</label><input type="number" id="customW" value="60" min="1" step="any" inputmode="decimal" data-lock></div>
-            <div><label for="customH">Height</label><input type="number" id="customH" value="40" min="1" step="any" inputmode="decimal" data-lock></div>
-            <div><label for="customUnit">Unit</label><select id="customUnit" data-lock><option value="cm">cm</option><option value="in">inches</option><option value="px">pixels</option></select></div>
-            <div id="dpiField"><label for="customDpi">DPI</label><input type="number" id="customDpi" value="300" min="72" max="600" step="1" inputmode="numeric" data-lock></div>
+            <div><label for="customW">Width</label><input autocomplete="off" type="number" id="customW" value="60" min="1" step="any" inputmode="decimal" data-lock></div>
+            <div><label for="customH">Height</label><input autocomplete="off" type="number" id="customH" value="40" min="1" step="any" inputmode="decimal" data-lock></div>
+            <div><label for="customUnit">Unit</label><select autocomplete="off" id="customUnit" data-lock><option value="cm">cm</option><option value="in">inches</option><option value="px">pixels</option></select></div>
+            <div id="dpiField"><label for="customDpi">DPI</label><input autocomplete="off" type="number" id="customDpi" value="300" min="72" max="600" step="1" inputmode="numeric" data-lock></div>
           </fieldset>
           <p id="sizeError" class="error" role="alert" hidden></p>
           <span id="sizeHint" class="sub"></span>
@@ -366,39 +366,39 @@
           <fieldset class="choice">
             <legend>Colour</legend>
             <div class="segments">
-              <label for="mode-natural"><input type="radio" name="mode" id="mode-natural" value="natural" checked data-lock><span>Natural</span></label>
-              <label for="mode-tint"><input type="radio" name="mode" id="mode-tint" value="tint" data-lock><span>One colour</span></label>
-              <label for="mode-gradient"><input type="radio" name="mode" id="mode-gradient" value="gradient" data-lock><span>Gradient</span></label>
+              <label for="mode-natural"><input autocomplete="off" type="radio" name="mode" id="mode-natural" value="natural" checked data-lock><span>Natural</span></label>
+              <label for="mode-tint"><input autocomplete="off" type="radio" name="mode" id="mode-tint" value="tint" data-lock><span>One colour</span></label>
+              <label for="mode-gradient"><input autocomplete="off" type="radio" name="mode" id="mode-gradient" value="gradient" data-lock><span>Gradient</span></label>
             </div>
           </fieldset>
-          <label id="tintColourField" class="swatch" for="tintColour" hidden><input type="color" id="tintColour" value="#c0392b" data-lock> Colour</label>
+          <label id="tintColourField" class="swatch" for="tintColour" hidden><input autocomplete="off" type="color" id="tintColour" value="#c0392b" data-lock> Colour</label>
           <div id="gradientFields" class="swatches" hidden>
-            <label class="swatch" for="fromColour"><input type="color" id="fromColour" value="#e8702a" data-lock> From the left</label>
-            <label class="swatch" for="toColour"><input type="color" id="toColour" value="#7b2d8e" data-lock> To the right</label>
+            <label class="swatch" for="fromColour"><input autocomplete="off" type="color" id="fromColour" value="#e8702a" data-lock> From the left</label>
+            <label class="swatch" for="toColour"><input autocomplete="off" type="color" id="toColour" value="#7b2d8e" data-lock> To the right</label>
           </div>
           <label for="outsideSelect">Outside the shape</label>
-          <select id="outsideSelect" data-lock>
+          <select autocomplete="off" id="outsideSelect" data-lock>
             <option value="white">White</option>
             <option value="soft">A soft colour</option>
             <option value="ghost">Faint photos</option>
           </select>
-          <label id="softColourField" class="swatch" for="softColour" hidden><input type="color" id="softColour" value="#f3e9d7" data-lock> Background colour</label>
+          <label id="softColourField" class="swatch" for="softColour" hidden><input autocomplete="off" type="color" id="softColour" value="#f3e9d7" data-lock> Background colour</label>
         </div>
         <div class="ctrl">
           <div class="row">
             <label for="detailRange">Tiles along the short side</label>
             <output id="detailOut" for="detailRange">40</output>
           </div>
-          <input type="range" id="detailRange" min="16" max="72" value="40" step="1" aria-describedby="tilesHint" data-lock>
+          <input autocomplete="off" type="range" id="detailRange" min="16" max="72" value="40" step="1" aria-describedby="tilesHint" data-lock>
           <span id="tilesHint" class="sub"></span>
         </div>
         <div class="ctrl" id="focusCtrl">
           <fieldset class="choice" aria-describedby="focusHint">
             <legend>Detail</legend>
             <div class="segments">
-              <label for="focus-even"><input type="radio" name="focus" id="focus-even" value="even" data-lock><span>Even</span></label>
-              <label for="focus-balanced"><input type="radio" name="focus" id="focus-balanced" value="balanced" checked data-lock><span>Balanced</span></label>
-              <label for="focus-faces"><input type="radio" name="focus" id="focus-faces" value="faces" data-lock><span>Faces first</span></label>
+              <label for="focus-even"><input autocomplete="off" type="radio" name="focus" id="focus-even" value="even" data-lock><span>Even</span></label>
+              <label for="focus-balanced"><input autocomplete="off" type="radio" name="focus" id="focus-balanced" value="balanced" checked data-lock><span>Balanced</span></label>
+              <label for="focus-faces"><input autocomplete="off" type="radio" name="focus" id="focus-faces" value="faces" data-lock><span>Faces first</span></label>
             </div>
           </fieldset>
           <span id="focusHint" class="sub"></span>
@@ -408,12 +408,12 @@
             <label for="blendRange">Main photo blend</label>
             <output id="blendOut" for="blendRange">44%</output>
           </div>
-          <input type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01" aria-describedby="blendHint" data-lock>
+          <input autocomplete="off" type="range" id="blendRange" min="0" max="0.7" value="0.44" step="0.01" aria-describedby="blendHint" data-lock>
           <span id="blendHint" class="sub">Higher shows more of your main photo. Lower shows more of the tiles.</span>
         </div>
         <div class="ctrl" id="borderCtrl">
           <label for="borderSelect">Border and caption</label>
-          <select id="borderSelect" data-lock>
+          <select autocomplete="off" id="borderSelect" data-lock>
             <option value="none" selected>None</option>
             <option value="border">White border</option>
             <option value="caption">White border with a caption</option>
@@ -423,7 +423,7 @@
               <label for="borderRange">Border width</label>
               <output id="borderOut" for="borderRange">10 mm</output>
             </div>
-            <input type="range" id="borderRange" min="3" max="30" value="10" step="1" data-lock>
+            <input autocomplete="off" type="range" id="borderRange" min="3" max="30" value="10" step="1" data-lock>
           </div>
           <div id="captionField" hidden>
             <label for="captionInput">Caption</label>
@@ -437,12 +437,12 @@
               <label for="tintRange">Tile tint</label>
               <output id="tintOut" for="tintRange">45%</output>
             </div>
-            <input type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01" aria-describedby="tintHint" data-lock>
+            <input autocomplete="off" type="range" id="tintRange" min="0" max="0.6" value="0.45" step="0.01" aria-describedby="tintHint" data-lock>
             <span id="tintHint" class="sub">Shifts each tile's colour towards the part of the picture it sits on.</span>
           </div>
           <div class="ctrl">
             <label class="check" for="fairCheck">
-              <input type="checkbox" id="fairCheck" checked data-lock>
+              <input autocomplete="off" type="checkbox" id="fairCheck" checked data-lock>
               <span>Share tiles fairly between folders and albums<small>Stops one big folder crowding out the others.</small></span>
             </label>
           </div>
@@ -450,12 +450,12 @@
 
         <div class="ctrl" id="wallExportCtrl" hidden>
           <label for="wallFormat">Files for each panel</label>
-          <select id="wallFormat" data-lock>
+          <select autocomplete="off" id="wallFormat" data-lock>
             <option value="pdf" selected>Print-shop PDF</option>
             <option value="jpeg">JPEG, for a photo lab</option>
             <option value="both">Both</option>
           </select>
-          <label class="check" for="wallBleed" id="wallBleedField"><input type="checkbox" id="wallBleed" data-lock><span>Add 3 mm bleed and crop marks to the PDFs<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
+          <label class="check" for="wallBleed" id="wallBleedField"><input autocomplete="off" type="checkbox" id="wallBleed" data-lock><span>Add 3 mm bleed and crop marks to the PDFs<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
           <span id="wallFiles" class="sub"></span>
         </div>
         <div class="btns">
@@ -477,8 +477,8 @@
         <section id="printShop" class="print-shop" aria-labelledby="printShop-h" hidden>
           <h3 id="printShop-h">For a printer or photo lab</h3>
           <p id="printShopSize" class="sub"></p>
-          <label class="check" for="bleedCheck"><input type="checkbox" id="bleedCheck" data-lock><span>Add 3 mm bleed and crop marks<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
-          <label class="check" for="keyCheck"><input type="checkbox" id="keyCheck" data-lock checked><span>Include a photo key<small>Which photo sits where, so everyone can find themselves.</small></span></label>
+          <label class="check" for="bleedCheck"><input autocomplete="off" type="checkbox" id="bleedCheck" data-lock><span>Add 3 mm bleed and crop marks<small>For a print shop that trims. Leave off for a photo lab.</small></span></label>
+          <label class="check" for="keyCheck"><input autocomplete="off" type="checkbox" id="keyCheck" data-lock checked><span>Include a photo key<small>Which photo sits where, so everyone can find themselves.</small></span></label>
           <div class="btns"><button type="button" id="pdfBtn" class="primary big" data-lock>Print-shop PDF</button></div>
           <p id="pdfStatus" class="hint" role="status" hidden></p>
           <div id="pdfLinks" class="downloads"></div>
@@ -537,13 +537,13 @@
       <div class="ctrl-grid">
         <div>
           <label for="wallColour">Frame</label>
-          <select id="wallColour"></select>
+          <select autocomplete="off" id="wallColour"></select>
         </div>
         <div id="wallGuideField" hidden>
           <label for="wallGuide">For size</label>
-          <select id="wallGuide"></select>
+          <select autocomplete="off" id="wallGuide"></select>
         </div>
-        <label class="check" id="wallMatField" for="wallMat"><input type="checkbox" id="wallMat" checked><span>With a mat</span></label>
+        <label class="check" id="wallMatField" for="wallMat"><input autocomplete="off" type="checkbox" id="wallMat" checked><span>With a mat</span></label>
       </div>
       <p id="wallMeta" class="sub"></p>
     </div>
@@ -559,7 +559,7 @@
       <p id="exploreError" class="error" role="alert" hidden></p>
       <div id="exploreSetup">
         <label for="exploreQuality">Photo quality</label>
-        <select id="exploreQuality"></select>
+        <select autocomplete="off" id="exploreQuality"></select>
         <p id="exploreSize" class="sub" role="status"></p>
         <div class="btns"><button type="button" id="exploreMakeBtn" class="primary">Make the file</button></div>
       </div>
@@ -593,12 +593,12 @@
         <label for="giftFrom">Your name</label>
         <input type="text" id="giftFrom" maxlength="60" autocomplete="off">
         <label for="giftMessage">Your message</label>
-        <textarea id="giftMessage" maxlength="600" rows="3"></textarea>
+        <textarea autocomplete="off" id="giftMessage" maxlength="600" rows="3"></textarea>
         <fieldset class="choice">
           <legend>Pick your photos (optional)</legend>
           <div class="segments two">
-            <label for="giftPick-moments"><input type="radio" name="giftPick" id="giftPick-moments" checked><span>Favourite moments</span></label>
-            <label for="giftPick-start"><input type="radio" name="giftPick" id="giftPick-start"><span>Reveal starts on</span></label>
+            <label for="giftPick-moments"><input autocomplete="off" type="radio" name="giftPick" id="giftPick-moments" checked><span>Favourite moments</span></label>
+            <label for="giftPick-start"><input autocomplete="off" type="radio" name="giftPick" id="giftPick-start"><span>Reveal starts on</span></label>
           </div>
         </fieldset>
         <p id="giftPickNote" class="sub" role="status"></p>
@@ -647,7 +647,7 @@
         <div class="ctrl-grid">
           <div>
             <label for="revealShape">Shape</label>
-            <select id="revealShape">
+            <select autocomplete="off" id="revealShape">
               <option value="portrait" selected>Portrait (4:5)</option>
               <option value="square">Square</option>
               <option value="story">Story (9:16)</option>
@@ -655,14 +655,14 @@
           </div>
           <div>
             <label for="revealLength">Length</label>
-            <select id="revealLength">
+            <select autocomplete="off" id="revealLength">
               <option value="6">6 seconds</option>
               <option value="7" selected>7 seconds</option>
               <option value="8">8 seconds</option>
             </select>
           </div>
         </div>
-        <label class="check" for="revealMark"><input type="checkbox" id="revealMark" checked><span>Add a small “mosaic.marcusball.nz” line</span></label>
+        <label class="check" for="revealMark"><input autocomplete="off" type="checkbox" id="revealMark" checked><span>Add a small “mosaic.marcusball.nz” line</span></label>
         <div class="btns"><button type="button" id="revealMakeBtn" class="primary">Make clip</button></div>
       </div>
       <div id="revealWork" hidden>
@@ -675,6 +675,7 @@
       <div id="revealDone" hidden>
         <video id="revealVideo" class="reveal-view" controls playsinline muted preload="auto"></video>
         <p id="revealMeta" class="sub"></p>
+        <p id="revealChoppy" class="hint" hidden>This clip may look jerky. For a smooth one, make it in Chrome or Edge.</p>
         <div class="btns">
           <a id="revealDownload" class="download primary">Download</a>
           <button type="button" id="revealShare" hidden>Share…</button>

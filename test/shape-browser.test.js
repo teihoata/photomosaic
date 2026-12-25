@@ -8,47 +8,34 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { createServer } from "../server/src/node.js";
+import { skip, LIMIT, withStudio, openStudio, watchErrors } from "./browser.js";
 
-async function findPlaywright() {
-  const at = process.env.PLAYWRIGHT_MODULE;
-  try {
-    const found = await import(at ? pathToFileURL(path.join(at, "index.mjs")).href : "playwright");
-    return found.chromium ?? found.default?.chromium;
-  } catch {
-    return null;
-  }
-}
-const chromium = await findPlaywright();
 const SHOTS = process.env.SHOTS || "";
 
-test("a 50 mosaic is made end to end in the browser", { skip: !chromium && "Playwright isn't installed", timeout: 240000 }, async () => {
-  const server = createServer({ staticDir: "web" });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await chromium.launch();
-  try {
+test("a 50 mosaic is made end to end in the browser", { skip, timeout: 480_000 }, (t) => withStudio(t, async (browser, origin, step) => {
     for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]]) {
       const context = await browser.newContext({ viewport: { width, height }, acceptDownloads: true });
+      context.setDefaultTimeout(LIMIT);
       const page = await context.newPage();
-      const errors = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const errors = watchErrors(page);
+      step(`${name}: opening the page`);
+      await openStudio(page, origin);
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${name}-${label}.png`), ...options });
       await shot("start");
 
+      step(`${name}: the outline and the demo`);
       await page.locator("label[for=start-shape]").click();
       await page.fill("#shapeText", "50");
       await page.waitForFunction(() => /Your shape/.test(document.querySelector("#previewCaption").textContent));
       await shot("outline", { fullPage: true });
       await page.click("#demoBtn");
-      const ready = () => page.waitForFunction(() => !document.querySelector("#exportBtn").disabled, null, { timeout: 90000 });
+      const ready = () => page.waitForFunction(() => !document.querySelector("#exportBtn").disabled);
       await ready();
       assert.match(await page.textContent("#previewMeta"), /photo tiles/);
       await page.locator("#previewCanvas").scrollIntoViewIfNeeded();
       await shot("fifty", { fullPage: true });
 
+      step(`${name}: checking the preview`);
       // The preview is white outside the number and busy inside it.
       const share = await page.evaluate(() => {
         const c = document.querySelector("#previewCanvas");
@@ -60,8 +47,9 @@ test("a 50 mosaic is made end to end in the browser", { skip: !chromium && "Play
       assert.ok(share > 0.35 && share < 0.8, `white share ${share}`);
 
       if (name === "desktop") {
+      step(`${name}: exporting`);
         await page.click("#exportBtn");
-        await page.waitForSelector("#outputs a.download.primary", { timeout: 120000 });
+        await page.waitForSelector("#outputs a.download.primary");
         const size = await page.evaluate(async () => {
           const img = new Image();
           img.src = document.querySelector("#outputs a.download.primary").href;
@@ -76,11 +64,13 @@ test("a 50 mosaic is made end to end in the browser", { skip: !chromium && "Play
             await file.saveAs(path.join(SHOTS, `fifty-${label}.jpg`));
           }
         }
+      step(`${name}: the print PDF`);
         await page.click("#pdfBtn");
-        await page.waitForSelector("#pdfLinks a", { timeout: 60000 });
+        await page.waitForSelector("#pdfLinks a");
+      step(`${name}: the explorable file`);
         await page.click("#exploreBtn");
         await page.click("#exploreMakeBtn");
-        await page.waitForSelector("#exploreDone:not([hidden])", { timeout: 60000 });
+        await page.waitForSelector("#exploreDone:not([hidden])");
         if (SHOTS) {
           const [file] = await Promise.all([page.waitForEvent("download"), page.click("#exploreDownload")]);
           await file.saveAs(path.join(SHOTS, "fifty-explore.html"));
@@ -90,9 +80,4 @@ test("a 50 mosaic is made end to end in the browser", { skip: !chromium && "Play
       assert.deepEqual(errors, []);
       await context.close();
     }
-  } finally {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  }
-});
+}));
