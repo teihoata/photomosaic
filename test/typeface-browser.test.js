@@ -9,21 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "../server/src/node.js";
+import { skip, launchBrowser } from "./browser.js";
 
-// chromium unless BROWSER says firefox or webkit.
-const BROWSER = process.env.BROWSER || "chromium";
-
-async function findPlaywright() {
-  const at = process.env.PLAYWRIGHT_MODULE;
-  try {
-    const found = await import(at ? pathToFileURL(path.join(at, "index.mjs")).href : "playwright");
-    return found[BROWSER] ?? found.default?.[BROWSER];
-  } catch {
-    return null;
-  }
-}
-const engine = await findPlaywright();
-const skip = !engine && "Playwright isn't installed";
 const SHOTS = process.env.SHOTS || "";
 const CAPTION = "Māori whānau: ĀĒĪŌŪ āēīōū";
 
@@ -42,7 +29,7 @@ function watchCanvas() {
 async function withStudio(run, { route } = {}) {
   const server = createServer({ staticDir: "web" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await engine.launch();
+  const browser = await launchBrowser();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
     await context.addInitScript(watchCanvas);

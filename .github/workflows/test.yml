@@ -36,7 +36,7 @@ jobs:
           fi
 
   test:
-    name: test (${{ matrix.suite }}${{ matrix.suite == 'webkit' && ', not blocking' || '' }})
+    name: test (${{ matrix.suite }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.suite == 'webkit' && 30 || 20 }}
@@ -53,32 +53,41 @@ jobs:
       - run: npm ci
 
       # The runner already has the system libraries Chromium and Firefox need, so
-      # only WebKit fetches them: that download can take many minutes. The step
-      # limits keep a slow or failed WebKit run from failing the job.
+      # only WebKit fetches them: that download can take many minutes. The
+      # browsers and WebKit's system packages are kept between runs. apt still
+      # reads its signed package lists and only uses a kept file that matches.
+      - name: Keep the browser between runs
+        if: matrix.suite != 'node'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}-${{ matrix.suite }}
+      - name: Keep WebKit's system packages between runs
+        if: matrix.suite == 'webkit'
+        uses: actions/cache@v6
+        with:
+          path: ~/apt-archives/*.deb
+          key: webkit-debs-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
       - name: Install Playwright and ${{ matrix.suite }}
         if: matrix.suite != 'node'
         timeout-minutes: 15
-        continue-on-error: ${{ matrix.suite == 'webkit' }}
         run: |
           npm install --prefix "$RUNNER_TEMP/playwright" --no-save "playwright@$PLAYWRIGHT_VERSION"
           deps=""
-          if [ "${{ matrix.suite }}" = webkit ]; then deps=--with-deps; fi
+          if [ "${{ matrix.suite }}" = webkit ]; then
+            deps=--with-deps
+            mkdir -p "$HOME/apt-archives/partial"
+            printf 'Dir::Cache::archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$HOME/apt-archives" |
+              sudo tee /etc/apt/apt.conf.d/99keep-packages > /dev/null
+          fi
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install $deps ${{ matrix.suite }}
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/playwright/node_modules/playwright" >> "$GITHUB_ENV"
 
       # Browser tests are test/*-browser.test.js; everything else is "node".
       # Any skipped test fails the job, so a missing browser or library can't
       # look like a pass. The one exception: a test that says "Chromium only".
-      #
-      # WebKit does not block yet. test/browser.js opens a private-style window,
-      # where Playwright's WebKit refuses to store photos (Blobs) in IndexedDB,
-      # so the two tests that wait for "Saved on this device" time out. All of
-      # them pass in WebKit with a normal profile. Once the tests use one there,
-      # remove continue-on-error and the warning step below.
       - name: Run the tests
-        id: run
-        timeout-minutes: 12
-        continue-on-error: ${{ matrix.suite == 'webkit' }}
+        timeout-minutes: 15
         env:
           SUITE: ${{ matrix.suite }}
         run: |
@@ -105,10 +114,6 @@ jobs:
             exit 1
           fi
           exit "$status"
-
-      - name: Say that WebKit failed
-        if: steps.run.outcome == 'failure' && matrix.suite == 'webkit'
-        run: echo "::warning::WebKit tests failed. This job does not block yet; see the comment in test.yml."
 
       # The repository is public: the tests only use drawn and demo pictures.
       - name: Keep the results and screenshots
