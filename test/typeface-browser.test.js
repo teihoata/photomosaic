@@ -10,17 +10,20 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createServer } from "../server/src/node.js";
 
+// chromium unless BROWSER says firefox or webkit.
+const BROWSER = process.env.BROWSER || "chromium";
+
 async function findPlaywright() {
   const at = process.env.PLAYWRIGHT_MODULE;
   try {
     const found = await import(at ? pathToFileURL(path.join(at, "index.mjs")).href : "playwright");
-    return found.chromium ?? found.default?.chromium;
+    return found[BROWSER] ?? found.default?.[BROWSER];
   } catch {
     return null;
   }
 }
-const chromium = await findPlaywright();
-const skip = !chromium && "Playwright isn't installed";
+const engine = await findPlaywright();
+const skip = !engine && "Playwright isn't installed";
 const SHOTS = process.env.SHOTS || "";
 const CAPTION = "Māori whānau: ĀĒĪŌŪ āēīōū";
 
@@ -39,7 +42,7 @@ function watchCanvas() {
 async function withStudio(run, { route } = {}) {
   const server = createServer({ staticDir: "web" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await chromium.launch();
+  const browser = await engine.launch();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
     await context.addInitScript(watchCanvas);
@@ -126,7 +129,9 @@ test("canvases and saved files use the studio's typeface", { skip, timeout: 2400
     await page.click("#revealMakeBtn");
     await page.waitForSelector("#revealDone:not([hidden])", { timeout: 90000 });
     await allReady(page, "mosaic.marcusball.nz", "Spline Sans Mono");
-    await page.click("#revealCloseBtn");
+    // The dialog shifts as the clip loads into it, so a click aimed at the button can miss.
+    await page.dispatchEvent("#revealCloseBtn", "click");
+    await page.waitForSelector("#revealDialog:not([open])", { state: "attached" });
 
     await page.click("#exploreBtn");
     await page.waitForFunction(() => !document.querySelector("#exploreMakeBtn").disabled);
