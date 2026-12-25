@@ -198,6 +198,7 @@ try {
       await page.click("#pdfBtn");
       await page.waitForSelector("#pdfLinks a");
     });
+    result.pdfs = await hashes("#pdfLinks a");
   }
   if (steps.has("explorable")) {
     await measure("explorable", async () => {
@@ -217,6 +218,7 @@ try {
       await page.click("#giftBtn");
       await page.click("#giftMakeBtn");
       await page.waitForSelector("#giftDone:not([hidden])");
+      result.gift = await hashes("#giftDownload");
       await page.click("#giftCloseBtn");
     });
   }
