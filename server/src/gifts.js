@@ -91,6 +91,7 @@ export function createGiftService({
   const dataPath = (id) => path.join(root, `${id}.data`);
   let uploading = 0;
   let script = null;
+  let font = null;
 
   const config = () => ({
     giftLinks: { days: LINK_DAYS, maxBytes },
@@ -191,8 +192,12 @@ export function createGiftService({
     script ??= bundleModules(
       await Promise.all(GIFT_MODULES.map(async (name) => ({ name, source: await fs.readFile(new URL(`../../web/js/${name}`, import.meta.url), "utf8") })))
     );
+    // Without the typeface the present still opens, in a fallback.
+    font ??= await fs.readFile(new URL("../../web/fonts/newsreader.woff2", import.meta.url))
+      .then((bytes) => `data:font/woff2;base64,${bytes.toString("base64")}`)
+      .catch(() => null);
     const data = JSON.parse(await fs.readFile(dataPath(id), "utf8"));
-    return buildGiftHtml({ ...data, script, lasts: linkLasts(meta.expiresAt), makeUrl: "/" });
+    return buildGiftHtml({ ...data, font: font ?? "", script, lasts: linkLasts(meta.expiresAt), makeUrl: "/" });
   }
 
   async function webhook(req) {

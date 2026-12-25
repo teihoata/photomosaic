@@ -6,7 +6,27 @@
 export const BORDER_STYLES = Object.freeze(["none", "border", "caption"]);
 export const DEFAULT_BORDER_MM = 10;
 export const MAX_CAPTION = 200;
-export const CAPTION_FONT = '"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif';
+export const CAPTION_FONT = '"Newsreader","Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif';
+
+/** The studio's mono face, for the small labels drawn on canvases. */
+export const MONO_FONT = '"Spline Sans Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace';
+const FONT_WAIT_MS = 5000;
+
+/**
+ * Canvas doesn't wait for a web font, so ask for it and wait before measuring
+ * or painting. Never fails: if the font can't load, or takes too long, the
+ * fallback draws.
+ * @param {FontFaceSet|undefined} fonts the page's document.fonts
+ */
+export async function whenFontReady(family = CAPTION_FONT, fonts = globalThis.document?.fonts) {
+  if (!fonts) return;
+  let timer;
+  await Promise.race([
+    Promise.resolve(fonts.load(`32px ${family}`)).catch(() => {}),
+    new Promise((resolve) => (timer = setTimeout(resolve, FONT_WAIT_MS))),
+  ]);
+  clearTimeout(timer);
+}
 
 /** Pixel-sized outputs have no print size, so treat their short side as this many mm. */
 const SCREEN_SHORT_MM = 200;

@@ -7,7 +7,7 @@
  */
 import { FIT, clampView, panBy, reveal, visibleCells, zoomAt } from "./viewer.js";
 import { evenTiling, hitTile, tileAtUnit, tileRect, tilesIn, unpackTiling } from "./tiling.js";
-import { drawCaption } from "./layout.js";
+import { drawCaption, whenFontReady } from "./layout.js";
 import { finishCellData } from "./imaging.js";
 import { hiddenTiles, paintShape } from "./shape-paint.js";
 import { attachGestures } from "./gestures.js";
@@ -39,6 +39,13 @@ export function startExplorer(doc) {
   let cursor = -1;
   // A shape mosaic leaves some tiles blank: they hold no photo to look at or find.
   const hidden = data.shape ? hiddenTiles(data.shape, tiling) : null;
+
+  // Until the typeface is ready, the caption already in the still picture shows.
+  let lettering = false;
+  whenFontReady(undefined, doc.fonts).then(() => {
+    lettering = true;
+    redraw();
+  });
 
   // --- Pictures -------------------------------------------------------------
   const images = new Map(); // photo -> Image, oldest first
@@ -116,7 +123,7 @@ export function startExplorer(doc) {
     ctx.imageSmoothingQuality = "high";
     const [sx, sy, sw, sh] = toScreen(sheet, W, H);
     if (still.complete) ctx.drawImage(still, sx, sy, sw, sh);
-    if (page.caption) {
+    if (page.caption && lettering) {
       ctx.save();
       ctx.translate(sx, sy);
       ctx.scale(sw / page.width, sh / page.height);

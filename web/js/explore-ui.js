@@ -3,9 +3,9 @@
  * build it on this device and offer it. Nothing is uploaded.
  */
 import { yieldToBrowser } from "./imaging.js";
-import { dataUri, largeCopy, loadScript, renderPictures, shrink } from "./explore-build.js";
+import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import {
-  EXPLORE_MODULES, MAX_FILE_BYTES, QUALITIES, buildHtml, buildManifest, dedupeAssigned, fitQuality,
+  EXPLORE_MODULES, MAX_FILE_BYTES, QUALITIES, buildHtml, buildManifest, dedupeAssigned, fitQuality, fontCss,
 } from "./explore-pack.js";
 
 const SAMPLE = 12;
@@ -59,6 +59,7 @@ export function createExploreDialog(els, getScene) {
     const sample = photos.filter((_, i) => i % every === 0).slice(0, SAMPLE).map((i) => scene.tiles[i]);
     const withSource = photos.map((i) => scene.tiles[i]).filter((t) => t.source);
     const average = (blobs) => (blobs.length ? blobs.reduce((n, b) => n + b.size, 0) / blobs.length : 0);
+    const typeface = fontCss(await loadFontData()).length;
     const found = [];
     for (const quality of QUALITIES) {
       const thumbs = [];
@@ -66,8 +67,8 @@ export function createExploreDialog(els, getScene) {
       const larges = [];
       if (quality.large) for (const tile of withSource.slice(0, 4)) larges.push(await largeCopy(tile, quality.large, quality.q));
       signal.throwIfAborted();
-      // The page's code, the picture of the whole mosaic and a few bytes a tile.
-      const fixedBytes = 1.5 * 1024 * 1024 + scene.tiling.count * 20;
+      // The page's code, its typeface, the picture of the whole mosaic and a few bytes a tile.
+      const fixedBytes = 1.5 * 1024 * 1024 + typeface + scene.tiling.count * 20;
       const plan = fitQuality(quality, { thumbBytes: average(thumbs), largeBytes: average(larges) }, { photos: photos.length, originals: withSource.length, fixedBytes });
       found.push({ id: quality.id, label: quality.label, ...plan });
     }
@@ -116,6 +117,7 @@ export function createExploreDialog(els, getScene) {
     try {
       await step("Getting ready…", 1);
       const script = await loadScript(EXPLORE_MODULES);
+      const font = await loadFontData();
       const pictures = await renderPictures(scene, step);
       const { photos, cells } = dedupeAssigned(scene.assigned);
       const stored = [];
@@ -138,7 +140,7 @@ export function createExploreDialog(els, getScene) {
       const manifest = buildManifest({
         title: scene.title, caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint, shape: scene.shape,
       });
-      const blob = new Blob([buildHtml({ manifest, ...pictures, script })], { type: "text/html" });
+      const blob = new Blob([buildHtml({ manifest, ...pictures, script, font })], { type: "text/html" });
       if (blob.size > MAX_FILE_BYTES * 1.1) throw new Error(`The file came out at ${formatMb(blob.size)}, too big to open reliably on a phone. Choose a smaller size.`);
       url = URL.createObjectURL(blob);
       file = new File([blob], "explorable-mosaic.html", { type: "text/html" });

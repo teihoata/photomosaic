@@ -1,5 +1,7 @@
 /** "How it will look framed on a wall": a quick picture to scale, drawn on a canvas. */
 
+import { MONO_FONT } from "./layout.js";
+
 export const FRAME_COLOURS = Object.freeze({
   black: { label: "Black", face: "#1d1b18", edge: "#000000" },
   white: { label: "White", face: "#f7f5f0", edge: "#cbc6ba" },
@@ -175,7 +177,7 @@ export function drawWallPiece(canvas, picture, wall, { colour = "black", guide =
   const say = (cm) => `${Math.round(cm * 10) / 10} cm`;
   ctx.strokeStyle = ctx.fillStyle = "#5a544a";
   ctx.lineWidth = 2;
-  ctx.font = `${Math.round(W / 30)}px system-ui, sans-serif`;
+  ctx.font = `${Math.round(W / 30)}px ${MONO_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   const off = W / 60;

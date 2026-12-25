@@ -3,7 +3,7 @@
  * canvas frame by frame, record it, and offer the file. All on this device.
  */
 import { closeIfPossible, makeCanvas, yieldToBrowser } from "./imaging.js";
-import { drawCaption } from "./layout.js";
+import { MONO_FONT, drawCaption, whenFontReady } from "./layout.js";
 import { hitTile, nearestShown, stepTile, tileAtUnit, tileRect, tilesIn, usualCell } from "./tiling.js";
 import { FIT } from "./viewer.js";
 import {
@@ -54,7 +54,7 @@ function drawView(ctx, shape, view, scene, atlases) {
 
 function drawMark(ctx, shape) {
   ctx.save();
-  ctx.font = '26px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  ctx.font = `26px ${MONO_FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const w = ctx.measureText(SITE).width + 32;
@@ -252,6 +252,7 @@ export function createRevealDialog(els, scene) {
       canvas.height = shape.height;
       const ctx = canvas.getContext("2d");
       progress("Getting the tiles sharp…", 0);
+      await Promise.all([whenFontReady(), whenFontReady(MONO_FONT)]);
       await buildAtlases(levelPlan(page, cols, rows, start, end, shape), scene, atlases, signal, (n) => progress("Getting the tiles sharp…", n * 0.3));
       const draw = (i) => {
         drawView(ctx, shape, cameraAt(i, total, start, end), scene, atlases);
@@ -324,8 +325,10 @@ export function createRevealDialog(els, scene) {
 
   return {
     supported: Boolean(type),
-    open({ scale: wanted = 1 } = {}) {
+    async open({ scale: wanted = 1 } = {}) {
       if (!type) return;
+      await whenFontReady();
+      if (els.revealDialog.open) return;
       scale = wanted;
       current = scene();
       const { cols, rows, tiling } = current;

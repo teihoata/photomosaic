@@ -4,10 +4,10 @@
  * link lives in gift-link.js, which is loaded only when the site offers links.
  */
 import { yieldToBrowser } from "./imaging.js";
-import { dataUri, largeCopy, loadScript, renderPictures, shrink } from "./explore-build.js";
+import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import { nearestShown } from "./tiling.js";
 import { hiddenTiles } from "./shape-paint.js";
-import { MAX_FILE_BYTES, QUALITIES, buildManifest, dedupeAssigned, fitQuality } from "./explore-pack.js";
+import { MAX_FILE_BYTES, QUALITIES, buildManifest, dedupeAssigned, fitQuality, fontCss } from "./explore-pack.js";
 import { FILE_LASTS, GIFT_MODULES, MAX_MOMENTS, SITE_URL, buildGiftHtml, cleanGift, tileFor } from "./gift-pack.js";
 import { cardAddress, giftCardPdf } from "./gift-card.js";
 
@@ -128,6 +128,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     };
     await step("Getting ready…", 1);
     const script = await loadScript(GIFT_MODULES);
+    const font = await loadFontData();
     const pictures = await renderPictures({ ...scene, caption: scene.caption }, step);
     const { cells } = dedupeAssigned(scene.assigned);
     const tiles = photos.map((i) => scene.tiles[i]);
@@ -145,7 +146,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const sample = [];
     for (const tile of tiles.filter((_, i) => i % Math.max(1, Math.floor(tiles.length / 12)) === 0).slice(0, 12)) sample.push(await shrink(tile.blob, quality.side, quality.q));
     const plan = fitQuality(quality, { thumbBytes: sample.reduce((n, b) => n + b.size, 0) / sample.length, largeBytes: 0 },
-      { photos: photos.length, fixedBytes: 2.2 * 1024 * 1024 + scene.tiling.count * 20 });
+      { photos: photos.length, fixedBytes: 2.2 * 1024 * 1024 + fontCss(font).length + scene.tiling.count * 20 });
     if (!plan.fits) throw new Error("That's too many different photos to open reliably on a phone. Choose fewer tiles and try again.");
     const stored = [];
     for (const [n, tile] of tiles.entries()) {
@@ -164,7 +165,7 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
     const manifest = buildManifest({
       title: "A present for you", caption: scene.caption, page: scene.page, tiling: scene.tiling, cells, photos: stored, blend: scene.blend, tint: scene.tint, shape: scene.shape,
     });
-    return { manifest, ...pictures, script, gift };
+    return { manifest, ...pictures, script, gift, font };
   }
 
   async function make() {

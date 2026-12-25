@@ -140,14 +140,30 @@ export const escapeText = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** Nothing may be fetched: the browser itself enforces this inside the file. */
-export const CSP = "default-src 'none'; img-src data: blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+export const CSP = "default-src 'none'; img-src data: blob:; font-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
+const SERIF = '"Newsreader","Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif';
+
+/**
+ * The typeface, carried inside the file with its credit. `font` is a data URI,
+ * or "" when it couldn't be loaded. Its length is what it adds to the file.
+ */
+export const fontCss = (font) =>
+  font
+    ? `/* Newsreader font. Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader). SIL Open Font License 1.1: https://openfontlicense.org */
+@font-face{font-family:"Newsreader";src:url(${font}) format("woff2");font-weight:400 600}
+`
+    : "";
 
 const STYLE = `
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-html,body{margin:0;background:#141414;color:#f6f1e7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-h1,h2{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-weight:400;margin:0}
+html,body{margin:0;background:#141414;color:#f6f1e7;font-family:${SERIF}}
+/* Newsreader's small letters are short: keep running text and buttons as easy to read. */
+body{font-size-adjust:.5}
+h1,h2{font-weight:400;margin:0;font-size-adjust:none}
 button{white-space:nowrap;font:inherit;font-size:.95rem;min-height:2.75rem;min-width:2.75rem;padding:.4rem .9rem;border:1px solid #6b655a;background:#1d1b18;color:#f6f1e7;cursor:pointer}
+#outBtn,#inBtn{font-size:1.4rem;line-height:1}
 button.primary{background:#a8441f;border-color:#a8441f;color:#fff}
 button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:2px solid #f0a283;outline-offset:2px}
@@ -155,7 +171,7 @@ button:disabled{opacity:.4;cursor:default}
 .note{padding:.75rem 1rem;margin:0;text-align:center;font-size:.9rem;color:#cfc6b4}
 body.live{position:fixed;inset:0;overflow:hidden;display:flex;flex-direction:column}
 header{display:flex;gap:.5rem;align-items:center;justify-content:space-between;padding:.5rem .75rem;padding-top:max(.5rem,env(safe-area-inset-top))}
-header h1{font-size:1.05rem;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+header h1{font-size:1.05rem;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 #stage{flex:1;min-height:0;position:relative}
 #view{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 footer{padding:.5rem .75rem;padding-bottom:max(.5rem,env(safe-area-inset-bottom))}
@@ -188,7 +204,7 @@ const NOTE = "To zoom into the photos and play, open this file in a web browser 
  * The whole file. `still` (the finished page) shows even where scripts don't
  * run; `target` is the main photo, small, for finishing tiles when zoomed in.
  */
-export function buildHtml({ manifest, still, target, script, gift }) {
+export function buildHtml({ manifest, still, target, script, gift, font = "" }) {
   const data = JSON.stringify({ ...manifest, target }).replace(/</g, "\\u003c");
   const code = script.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
   const title = escapeText(manifest.title);
@@ -200,7 +216,7 @@ export function buildHtml({ manifest, still, target, script, gift }) {
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>${title}</title>
-<style>${STYLE}${gift?.style ?? ""}</style>
+<style>${fontCss(font)}${STYLE}${gift?.style ?? ""}</style>
 </head>
 <body>
 ${gift ? gift.cover : `<p id="note" class="note">${NOTE}</p>`}
