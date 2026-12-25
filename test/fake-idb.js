@@ -1,9 +1,10 @@
 /**
  * A small in-memory stand-in for IndexedDB: just what project-store.js uses.
  * Writes are applied only when a transaction commits, as in a browser.
- * `quota` is the most blob bytes it will hold.
+ * `quota` is the most blob bytes it will hold. `refusesBlobs` is Safari's
+ * private browsing: a transaction that would keep a Blob fails.
  */
-export function fakeIndexedDB({ quota = Infinity } = {}) {
+export function fakeIndexedDB({ quota = Infinity, refusesBlobs = false } = {}) {
   const stores = new Map();
   const idb = { stores, transactions: [], quota };
   const later = (fn) => queueMicrotask(fn);
@@ -57,7 +58,12 @@ export function fakeIndexedDB({ quota = Infinity } = {}) {
       }
       over = true;
       done();
-      const bytes = [...(draft.get("blobs")?.values() || [])].reduce((n, b) => n + b.size, 0);
+      const kept = [...(draft.get("blobs")?.values() || [])];
+      if (mode === "readwrite" && refusesBlobs && kept.some((b) => b instanceof Blob)) {
+        tx.error = new DOMException("Error preparing Blob/File data", "UnknownError");
+        return tx.onabort?.();
+      }
+      const bytes = kept.reduce((n, b) => n + (b.size ?? b.bytes.byteLength), 0);
       if (mode === "readwrite" && bytes > idb.quota) {
         tx.error = new DOMException("Full", "QuotaExceededError");
         return tx.onabort?.();

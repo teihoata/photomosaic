@@ -113,9 +113,18 @@ export function restore(record, blobs) {
   };
 }
 
+/*
+ * Safari's private browsing won't keep a Blob in IndexedDB, but keeps its bytes.
+ * Photos are stored as Blobs wherever that works, and always read back as Blobs.
+ */
+const asBytes = async ([key, blob]) => [key, { type: blob.type, bytes: await blob.arrayBuffer() }];
+const asBlob = (kept) => (kept instanceof Blob ? kept : new Blob([kept.bytes], { type: kept.type }));
+
 /** @param {IDBFactory} [idb] passed in by tests */
 export function createProjectStore(idb = globalThis.indexedDB) {
   let opening = null;
+  let bytesOnly = false; // set once a save of Blobs was refused and one of bytes worked
+  let saved = Promise.resolve();
 
   const open = () =>
     (opening ??= new Promise((resolve, reject) => {
@@ -165,6 +174,39 @@ export function createProjectStore(idb = globalThis.indexedDB) {
       blobs.clear();
     });
 
+  /** One whole save, in one transaction. */
+  async function write(record, blobs) {
+    const out = await run("readwrite", (project, store, result) => {
+      project.get(CURRENT).onsuccess = (e) => {
+        const now = e.target.result;
+        if (now && (now.version > record.version || (record.isDemo && usable(now) && !now.isDemo))) return;
+        result.written = true;
+        project.put(record, CURRENT);
+        store.getAllKeys().onsuccess = (keys) => {
+          const have = new Set(keys.target.result);
+          for (const [key, blob] of blobs) if (!have.has(key)) store.put(blob, key);
+          for (const key of have) if (!blobs.has(key)) store.delete(key);
+        };
+      };
+    });
+    return Boolean(out.written);
+  }
+
+  /** As Blobs, or where those are refused, the same save again as bytes. */
+  async function writeEither(record, blobs) {
+    if (!bytesOnly) {
+      try {
+        return await write(record, blobs);
+      } catch (err) {
+        if (err?.name === "QuotaExceededError") throw err;
+      }
+    }
+    // Read before the transaction, which would close while waiting.
+    const written = await write(record, new Map(await Promise.all([...blobs].map(asBytes))));
+    bytesOnly = true;
+    return written;
+  }
+
   return {
     forget,
 
@@ -188,7 +230,7 @@ export function createProjectStore(idb = globalThis.indexedDB) {
           const record = (result.record = e.target.result);
           if (!usable(record)) return;
           for (const key of [record.target.key, ...record.tiles.map((t) => t.key)]) {
-            blobs.get(key).onsuccess = (got) => got.target.result && result.blobs.set(key, got.target.result);
+            blobs.get(key).onsuccess = (got) => got.target.result && result.blobs.set(key, asBlob(got.target.result));
           }
         };
       });
@@ -199,21 +241,11 @@ export function createProjectStore(idb = globalThis.indexedDB) {
      * Replace the saved project. Returns false without writing when that would
      * put the demo, or an older format, over someone's real work.
      */
-    async save({ record, blobs }) {
-      const out = await run("readwrite", (project, store, result) => {
-        project.get(CURRENT).onsuccess = (e) => {
-          const now = e.target.result;
-          if (now && (now.version > record.version || (record.isDemo && usable(now) && !now.isDemo))) return;
-          result.written = true;
-          project.put(record, CURRENT);
-          store.getAllKeys().onsuccess = (keys) => {
-            const have = new Set(keys.target.result);
-            for (const [key, blob] of blobs) if (!have.has(key)) store.put(blob, key);
-            for (const key of have) if (!blobs.has(key)) store.delete(key);
-          };
-        };
-      });
-      return Boolean(out.written);
+    save({ record, blobs }) {
+      // In turn, so a slower save can't land on top of a newer one.
+      const next = saved.then(() => writeEither(record, blobs));
+      saved = next.catch(() => {});
+      return next;
     },
   };
 }

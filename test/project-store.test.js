@@ -166,6 +166,42 @@ test("a full or refused store rejects and leaves the last save as it was", async
   await assert.rejects(createProjectStore(null).peek(), /no storage/);
 });
 
+test("where Blobs are refused the bytes are kept, one transaction a save, and come back as Blobs", async () => {
+  const idb = fakeIndexedDB({ refusesBlobs: true });
+  const store = createProjectStore(idb);
+  const p = project();
+  p.target.blob = new Blob(["me"], { type: "image/jpeg" });
+  assert.equal(await store.save(serialise(p, { now: 1 })), true);
+  assert.equal(await store.save(serialise(p, { now: 2 })), true);
+  assert.equal(idb.transactions.length, 2);
+  const after = await createProjectStore(idb).load();
+  assert.equal(after.savedAt, 2);
+  assert.equal(after.target.blob.type, "image/jpeg");
+  assert.equal(await after.target.blob.text(), "me");
+  assert.equal(await after.tiles[0].blob.text(), await p.tiles[0].blob.text());
+});
+
+test("a save holding both Blobs and bytes opens", async () => {
+  const idb = fakeIndexedDB();
+  const store = createProjectStore(idb);
+  const p = project();
+  await store.save(serialise(p, { now: 1 }));
+  const key = tileKey(p.tiles[0]);
+  const blob = idb.stores.get("blobs").get(key);
+  idb.stores.get("blobs").set(key, { type: blob.type, bytes: await blob.arrayBuffer() });
+  const after = await store.load();
+  assert.ok(after.tiles.every((t) => t.blob instanceof Blob));
+  assert.equal(await after.tiles[0].blob.text(), await blob.text());
+});
+
+test("saves land in the order they were asked for, even when one has to be retried", async () => {
+  const idb = fakeIndexedDB({ refusesBlobs: true });
+  const store = createProjectStore(idb);
+  const big = project({ tiles: [tile(1, 100_000), tile(2), tile(3)] });
+  await Promise.all([store.save(serialise(big, { now: 1 })), store.save(serialise(project(), { now: 2 }))]);
+  assert.equal((await store.peek()).savedAt, 2);
+});
+
 test("a wall piece's set-up is saved with the rest, and a save without one still opens", () => {
   const before = project();
   before.settings = { ...settings, wallOn: true, wallChoice: { layout: "3x3", panel: "50x70", turn: "auto", gapCm: 2, edgeCm: 1.5 }, wallDetail: 60 };
