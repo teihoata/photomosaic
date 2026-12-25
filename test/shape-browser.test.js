@@ -8,16 +8,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createServer } from "../server/src/node.js";
-import { browserType, skip, LIMIT } from "./browser.js";
+import { skip, LIMIT, withStudio } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 
-test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000 }, async () => {
-  const server = createServer({ staticDir: "web" });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await browserType.launch();
-  try {
+test("a 50 mosaic is made end to end in the browser", { skip, timeout: 480_000 }, (t) => withStudio(t, async (browser, origin, step) => {
     for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]]) {
       const context = await browser.newContext({ viewport: { width, height }, acceptDownloads: true });
       context.setDefaultTimeout(LIMIT);
@@ -25,10 +20,12 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      step(`${name}: opening the page`);
+      await page.goto(origin);
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `${name}-${label}.png`), ...options });
       await shot("start");
 
+      step(`${name}: the outline and the demo`);
       await page.locator("label[for=start-shape]").click();
       await page.fill("#shapeText", "50");
       await page.waitForFunction(() => /Your shape/.test(document.querySelector("#previewCaption").textContent));
@@ -40,6 +37,7 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000
       await page.locator("#previewCanvas").scrollIntoViewIfNeeded();
       await shot("fifty", { fullPage: true });
 
+      step(`${name}: checking the preview`);
       // The preview is white outside the number and busy inside it.
       const share = await page.evaluate(() => {
         const c = document.querySelector("#previewCanvas");
@@ -51,6 +49,7 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000
       assert.ok(share > 0.35 && share < 0.8, `white share ${share}`);
 
       if (name === "desktop") {
+      step(`${name}: exporting`);
         await page.click("#exportBtn");
         await page.waitForSelector("#outputs a.download.primary");
         const size = await page.evaluate(async () => {
@@ -67,8 +66,10 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000
             await file.saveAs(path.join(SHOTS, `fifty-${label}.jpg`));
           }
         }
+      step(`${name}: the print PDF`);
         await page.click("#pdfBtn");
         await page.waitForSelector("#pdfLinks a");
+      step(`${name}: the explorable file`);
         await page.click("#exploreBtn");
         await page.click("#exploreMakeBtn");
         await page.waitForSelector("#exploreDone:not([hidden])");
@@ -81,9 +82,4 @@ test("a 50 mosaic is made end to end in the browser", { skip, timeout: 1_200_000
       assert.deepEqual(errors, []);
       await context.close();
     }
-  } finally {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  }
-});
+}));

@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { createServer } from "../server/src/node.js";
 
 async function findBrowser() {
   const at = process.env.PLAYWRIGHT_MODULE;
@@ -23,28 +24,63 @@ export const skip = !browserType && "Playwright isn't installed";
  * How long one step may take before it counts as stuck. Every wait is for the
  * page to reach a state, so this only matters on a very busy machine.
  */
-export const LIMIT = 180_000;
+export const LIMIT = 120_000;
+
+/**
+ * Run `work(browser, origin, step)` against the studio. `step(name)` says where
+ * the test has got to, and a failure or time-out names it. The browser and
+ * server are closed however it ends: a timed-out test is not stopped by Node,
+ * so closing them is what ends its waits.
+ */
+export async function withStudio(t, work) {
+  const server = createServer({ staticDir: "web" });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  let browser;
+  let at = "opening the browser";
+  const close = async () => {
+    await browser?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise((r) => server.close(r));
+  };
+  const stuck = () => {
+    console.error(`${t.name}: timed out at step "${at}"`);
+    close();
+  };
+  t.signal.addEventListener("abort", stuck);
+  try {
+    browser = await browserType.launch();
+    await work(browser, `http://127.0.0.1:${server.address().port}`, (name) => (at = name));
+  } catch (err) {
+    err.message = `at step "${at}": ${err.message}`;
+    throw err;
+  } finally {
+    t.signal.removeEventListener("abort", stuck);
+    await close();
+  }
+}
 
 /**
  * Wait until the save in IndexedDB is of this main photo (and, for a pattern,
  * this craft). The page says "Saved on this device" from the first save on, so
  * it can't say when a later change is in. Only call once that has appeared.
  */
-export const waitForSave = (page, want) =>
-  page.waitForFunction(
-    ({ photo, craft }) =>
-      new Promise((resolve, reject) => {
-        const open = indexedDB.open("mosaic");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const get = open.result.transaction("project").objectStore("project").get("current");
-          get.onsuccess = () => {
-            open.result.close();
-            const saved = get.result;
-            resolve(saved?.target.name === photo && (!craft || saved.settings.build?.choice.craft === craft));
-          };
+export async function waitForSave(page, want) {
+  const deadline = Date.now() + LIMIT;
+  const isSaved = ({ photo, craft }) =>
+    new Promise((resolve, reject) => {
+      const open = indexedDB.open("mosaic");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const get = open.result.transaction("project").objectStore("project").get("current");
+        get.onsuccess = () => {
+          open.result.close();
+          const saved = get.result;
+          resolve(saved?.target.name === photo && (!craft || saved.settings.build?.choice.craft === craft));
         };
-      }),
-    want,
-    { polling: 250 }
-  );
+      };
+    });
+  while (!(await page.evaluate(isSaved, want))) {
+    if (Date.now() > deadline) throw new Error(`${JSON.stringify(want)} was never saved`);
+    await page.waitForTimeout(250);
+  }
+}

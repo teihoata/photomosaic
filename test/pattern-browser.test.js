@@ -8,17 +8,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createServer } from "../server/src/node.js";
-import { browserType, skip, LIMIT, waitForSave } from "./browser.js";
+import { skip, LIMIT, waitForSave, withStudio } from "./browser.js";
 
 const SHOTS = process.env.SHOTS || "";
 
-test("a pattern is made, changed, packed and brought back in the browser", { skip, timeout: 1_200_000 }, async () => {
-  const server = createServer({ staticDir: "web" });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await browserType.launch();
-  try {
+test("a pattern is made, changed, packed and brought back in the browser", { skip, timeout: 480_000 }, (t) => withStudio(t, async (browser, origin, step) => {
     for (const [name, width, height] of [["desktop", 1280, 900], ["phone", 390, 844]]) {
       const context = await browser.newContext({ viewport: { width, height }, acceptDownloads: true, deviceScaleFactor: name === "phone" ? 2 : 1 });
       context.setDefaultTimeout(LIMIT);
@@ -28,11 +22,13 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       page.on("request", (r) => !r.url().startsWith(origin) && !/^(blob|data):/.test(r.url()) && outside.push(r.url()));
+      step(`${name}: opening the page`);
       await page.goto(origin);
       const shot = async (label, options) => SHOTS && page.screenshot({ path: path.join(SHOTS, `build-${name}-${label}.png`), ...options });
       const total = () => page.$$eval("#buildList .part-count:not(.part-get)", (all) => all.reduce((n, e) => n + Number(e.textContent.replace(/\D/g, "")), 0));
       const ready = (pieces) => page.waitForFunction((t) => document.querySelector("#buildStatus").textContent.startsWith(`Pattern ready: ${t}`), pieces);
 
+      step(`${name}: the demo pattern`);
       await page.locator("label[for=make-build]").click();
       await shot("start");
       await page.click("#demoBtn");
@@ -41,6 +37,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       assert.match(await page.textContent("#buildTotal"), /^38\.4 × 51\.2 cm · 3,072 studs · 12 plates$/);
       await shot("studs", { fullPage: true });
 
+      step(`${name}: merging and locking colours`);
       // Merge a colour: it goes, and the counts still add up.
       const first = await page.textContent("#buildList li:nth-child(3) .part-name");
       const colours = await page.locator("#buildList li").count();
@@ -59,28 +56,36 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       assert.ok((await page.locator("#buildList .part-name").allTextContents()).some((t) => t.startsWith(last)), `${last} is still there`);
       await page.fill("#buildColours", "24");
 
+      step(`${name}: timing a 96 x 96 build`);
       // 96 x 96, timed from the click to the finished pattern.
       await page.selectOption("#buildBoard", "32");
       await page.fill("#buildDown", "3");
+      await page.locator("#buildDown").press("Tab"); // or the count is never taken
       // Timed inside the page, so the test runner's own delays aren't counted. A
       // busy machine can stall any one build, so the best of five must be in time.
       const build = (across, pieces) =>
-        page.evaluate(([n, t]) => new Promise((resolve) => {
+        page.evaluate(([n, t, limit]) => new Promise((resolve, reject) => {
           const status = document.querySelector("#buildStatus");
           const input = document.querySelector("#buildAcross");
           let started = 0;
-          new MutationObserver((_, watch) => {
+          const watch = new MutationObserver(() => {
             if (!status.textContent.startsWith(`Pattern ready: ${t}`)) return;
             watch.disconnect();
+            clearTimeout(stuck);
             resolve(performance.now() - started);
-          }).observe(status, { childList: true, characterData: true, subtree: true });
+          });
+          const stuck = setTimeout(() => {
+            watch.disconnect();
+            reject(new Error(`no "Pattern ready: ${t}" at ${n} across; the page says "${status.textContent}"`));
+          }, limit);
+          watch.observe(status, { childList: true, characterData: true, subtree: true });
           status.textContent = "";
           input.value = n;
           started = performance.now();
           for (const type of ["input", "change"]) input.dispatchEvent(new Event(type, { bubbles: true }));
-        }), [across, pieces]);
-      let took = await build("3", "9,216 studs");
-      for (let again = 0; again < 4 && took >= 1500; again++) {
+        }), [across, pieces, LIMIT]);
+      let took = Infinity;
+      for (let go = 0; go < 5 && took >= 1500; go++) {
         await build("2", "6,144 studs");
         took = Math.min(took, await build("3", "9,216 studs"));
       }
@@ -89,6 +94,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       assert.ok(took < 1500, `96 x 96 took ${took} ms`);
       await shot("96");
 
+      step(`${name}: the other crafts`);
       for (const [craft, pieces] of [["beads", "beads"], ["dots", "dots"], ["stitch", "stitches"]]) {
         await page.locator(`label[for=craft-${craft}]`).click();
         await page.waitForFunction((p) => document.querySelector("#buildStatus").textContent.includes(` ${p} in `), pieces);
@@ -102,6 +108,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
         await page.click("#buildFitBtn");
       }
 
+      step(`${name}: making the instruction pack`);
       // The pack.
       await page.locator("label[for=craft-studs]").click();
       await ready("");
@@ -120,6 +127,7 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       await shot("pack", { fullPage: true });
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "nothing runs off the side");
 
+      step(`${name}: saving and carrying on`);
       // Their own photo is saved with its pattern, and carries on after a reload.
       const png = await page.evaluate(() => {
         const c = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
@@ -152,35 +160,22 @@ test("a pattern is made, changed, packed and brought back in the browser", { ski
       assert.deepEqual(outside, []);
       await context.close();
     }
-  } finally {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  }
-});
+}));
 
 /** Run `work` on a fresh page of the studio, and fail on any error the page reports. */
-async function onPage(work) {
-  const server = createServer({ staticDir: "web" });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const browser = await browserType.launch();
-  try {
+const onPage = (work) => (t) =>
+  withStudio(t, async (browser, origin, step) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(LIMIT);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`http://127.0.0.1:${server.address().port}`);
-    await work(page);
+    await page.goto(origin);
+    await work(page, step);
     assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
-  }
-}
+  });
 const partNames = (page) => page.locator("#buildList .part-name").allTextContents();
 
-test("a replaced main photo is the one saved, even with Shape chosen for the mosaic", { skip, timeout: 900_000 }, () => onPage(async (page) => {
+test("a replaced main photo is the one saved, even with Shape chosen for the mosaic", { skip, timeout: 240_000 }, onPage(async (page, step) => {
   const add = async (name, left, right) => {
     const png = await page.evaluate(([a, b]) => {
       const c = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
@@ -194,15 +189,18 @@ test("a replaced main photo is the one saved, even with Shape chosen for the mos
     await page.setInputFiles("#targetInput", { name, mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await page.waitForFunction((n) => document.querySelector("#targetName").textContent === n && document.querySelector("#buildStatus").textContent.startsWith("Pattern ready") && !document.querySelector("#buildMakeBtn").disabled, name);
   };
+  step("first photo");
   await page.locator("label[for=start-shape]").click();
   await page.locator("label[for=make-build]").click();
   await add("a.png", "#b91f2b", "#1f7a55");
   await page.waitForFunction(() => /Saved on this device/.test(document.querySelector("#savedText").textContent));
   await page.waitForTimeout(3000); // well past the save delay
+  step("second photo");
   await add("b.png", "#2467b8", "#f2b81f");
   await page.waitForFunction(() => [...document.querySelectorAll("#buildList .part-name")].some((e) => e.textContent.startsWith("Cobalt")));
   const before = await partNames(page);
   await waitForSave(page, { photo: "b.png" });
+  step("carrying on");
   await page.reload();
   await page.click("#resumeBtn");
   await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.startsWith("Pattern ready"));
@@ -210,7 +208,7 @@ test("a replaced main photo is the one saved, even with Shape chosen for the mos
   assert.deepEqual(await partNames(page), before);
 }));
 
-test("Make waits for the newest choices, so the pack always matches the screen", { skip, timeout: 900_000 }, () => onPage(async (page) => {
+test("Make waits for the newest choices, so the pack always matches the screen", { skip, timeout: 240_000 }, onPage(async (page, step) => {
   await page.locator("label[for=make-build]").click();
   await page.click("#demoBtn");
   await page.locator("label[for=craft-dots]").click();
@@ -218,6 +216,7 @@ test("Make waits for the newest choices, so the pack always matches the screen",
   await page.fill("#buildDown", "10");
   await page.locator("#buildDown").press("Tab");
   await page.waitForFunction(() => document.querySelector("#buildStatus").textContent.startsWith("Pattern ready: 160,000 dots"), null);
+  step("choosing colours then Make");
   // The wait before Make: past the slider's short delay, then inside it.
   for (const wait of [90, 0]) {
     await page.evaluate(async (ms) => {
@@ -242,7 +241,7 @@ test("Make waits for the newest choices, so the pack always matches the screen",
   }
 }));
 
-test("after a reload the controls show what the page is really set to", { skip, timeout: 900_000 }, () => onPage(async (page) => {
+test("after a reload the controls show what the page is really set to", { skip, timeout: 240_000 }, onPage(async (page, step) => {
   const shown = () => page.$$eval("input:not([type=file]), select, textarea", (all) => all.map((e) => [e.id, e.type === "radio" || e.type === "checkbox" ? e.checked : e.value]));
   const fresh = await shown();
   await page.locator("label[for=start-shape]").click();
