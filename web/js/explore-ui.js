@@ -16,6 +16,11 @@ export const formatMb = (bytes) => (bytes < 1048576 ? `${Math.max(1, Math.round(
 export function createExploreDialog(els, getScene) {
   const dialog = els.exploreDialog;
   const say = announcer(els.exploreDialog);
+  const stopped = (text) => {
+    els.exploreStopped.textContent = text;
+    els.exploreStopped.hidden = !text;
+    if (text) say(text);
+  };
   let scene = null;
   let plans = null;
   let busy = null; // AbortController for the estimate or the build
@@ -83,6 +88,7 @@ export function createExploreDialog(els, getScene) {
     plans = null;
     forget();
     fail("");
+    stopped("");
     show("setup");
     els.exploreMakeBtn.disabled = true;
     els.exploreQuality.disabled = true;
@@ -119,6 +125,7 @@ export function createExploreDialog(els, getScene) {
       controller.signal.throwIfAborted();
     };
     fail("");
+    stopped("");
     show("work");
     try {
       await step("Getting ready…", 1);
@@ -159,7 +166,10 @@ export function createExploreDialog(els, getScene) {
       say(els.exploreMeta.textContent);
     } catch (err) {
       show("setup");
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        if (els.exploreDialog.open) stopped("Stopped. No file was made.");
+        return;
+      }
       console.error(err);
       fail(err.message || "Couldn't make the file.");
     }

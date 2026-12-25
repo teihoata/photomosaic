@@ -171,6 +171,12 @@ export function createRevealDialog(els, scene) {
     els.revealError.hidden = !text;
   };
 
+  const stopped = (text) => {
+    els.revealStopped.textContent = text;
+    els.revealStopped.hidden = !text;
+    if (text) announce(text);
+  };
+
   function discardClip() {
     els.revealVideo.removeAttribute("src");
     els.revealVideo.load();
@@ -251,6 +257,7 @@ export function createRevealDialog(els, scene) {
     };
     discardClip();
     say("");
+    stopped("");
     show(els.revealWork);
     try {
       canvas.width = shape.width;
@@ -285,6 +292,8 @@ export function createRevealDialog(els, scene) {
       if (!signal.aborted) {
         console.error(err);
         say("Couldn't make the clip. Close other tabs and try again, or try the square shape.");
+      } else if (els.revealDialog.open && els.revealError.hidden) {
+        stopped("Stopped. No clip was made."); // a hidden page has said why already
       }
       if (els.revealDialog.open) show(els.revealSetup);
     } finally {
@@ -344,6 +353,7 @@ export function createRevealDialog(els, scene) {
       const start = defaultCell(cols, rows);
       cell = nearestShown(tiling, current.hidden, tileAtUnit(tiling, (start % cols) * tiling.per, Math.floor(start / cols) * tiling.per));
       say("");
+      stopped("");
       show(els.revealSetup);
       drawPicker();
       els.revealDialog.showModal();

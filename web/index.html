@@ -183,7 +183,7 @@
           <button type="button" id="chooseFolderBtn" data-lock>Choose folder</button>
           <button type="button" id="clearLibBtn" class="ghost" disabled>Remove all</button>
         </div>
-        <div id="prepWrap" class="progress-wrap" hidden>
+        <div id="prepWrap" class="progress-wrap" role="group" aria-label="Adding photos" tabindex="-1" hidden>
           <div class="progress-row"><span id="prepStatus"></span><button type="button" id="cancelPrepBtn" class="linkbtn">Cancel</button></div>
           <progress id="prepProgress" max="100" value="0" aria-labelledby="prepStatus"></progress>
         </div>
@@ -493,7 +493,7 @@
         </div>
         <p id="exportHint" class="hint"></p>
         <p id="revealOff" class="hint" hidden>This browser can't record video, so reveal clips aren't offered here.</p>
-        <div id="exportWrap" class="progress-wrap" hidden>
+        <div id="exportWrap" class="progress-wrap" role="group" aria-label="Making your files" tabindex="-1" hidden>
           <div class="progress-row"><span id="exportStatus"></span><button type="button" id="cancelExportBtn" class="linkbtn">Cancel</button></div>
           <progress id="exportProgress" max="100" value="0" aria-labelledby="exportStatus"></progress>
         </div>
@@ -583,13 +583,14 @@
       <p class="sub">One file your family can open, with no internet: zoom from the whole picture into single photos, and play “find this photo”. It keeps your border and caption.</p>
       <p class="warning"><b>This file contains your family's photos.</b> Anyone who is given the file, or has it forwarded to them, can see them all. Nothing is uploaded: it is made on this device.</p>
       <p id="exploreError" class="error" role="alert" hidden></p>
+      <p id="exploreStopped" class="sub" hidden></p>
       <div id="exploreSetup">
         <label for="exploreQuality">Photo quality</label>
         <select autocomplete="off" id="exploreQuality"></select>
         <p id="exploreSize" class="sub" role="status"></p>
         <div class="btns"><button type="button" id="exploreMakeBtn" class="primary">Make the file</button></div>
       </div>
-      <div id="exploreWork" class="progress-wrap" hidden>
+      <div id="exploreWork" class="progress-wrap" role="group" aria-label="Making the explorable file" tabindex="-1" hidden>
         <div class="progress-row"><span id="exploreStatus"></span><button type="button" id="exploreCancelBtn" class="linkbtn">Cancel</button></div>
         <progress id="exploreProgress" max="100" value="0" aria-labelledby="exploreStatus"></progress>
       </div>
@@ -613,6 +614,7 @@
       </div>
       <p class="sub">A wrapped present with your message, your favourite moments, then the photos flying together into the picture.</p>
       <p id="giftError" class="error" role="alert" hidden></p>
+      <p id="giftStopped" class="sub" hidden></p>
       <div id="giftSetup">
         <label for="giftTo">Their name</label>
         <input type="text" id="giftTo" maxlength="60" autocomplete="off">
@@ -634,7 +636,7 @@
         <p class="warning"><b>The present contains your family's photos.</b> Anyone who is given it can see them all. The file is made on this device and nothing is uploaded.</p>
         <div class="btns"><button type="button" id="giftMakeBtn" class="primary">Wrap the present</button></div>
       </div>
-      <div id="giftWork" class="progress-wrap" hidden>
+      <div id="giftWork" class="progress-wrap" role="group" aria-label="Wrapping the present" tabindex="-1" hidden>
         <div class="progress-row"><span id="giftStatus"></span><button type="button" id="giftCancelBtn" class="linkbtn">Cancel</button></div>
         <progress id="giftProgress" max="100" value="0" aria-labelledby="giftStatus"></progress>
       </div>
@@ -666,6 +668,7 @@
         <button type="button" id="revealCloseBtn" class="small ghost">Close</button>
       </div>
       <p id="revealError" class="error" role="alert" hidden></p>
+      <p id="revealStopped" class="sub" hidden></p>
       <div id="revealSetup">
         <p class="sub">Starts close on a few photos and pulls back to the whole mosaic. Tap the tile to start on.</p>
         <canvas id="revealPick" tabindex="0" role="application" aria-label="Choose the starting tile. Arrow keys move it."></canvas>
@@ -693,7 +696,7 @@
       </div>
       <div id="revealWork" hidden>
         <canvas id="revealStage" class="reveal-view" aria-hidden="true"></canvas>
-        <div class="progress-wrap">
+        <div id="revealBar" class="progress-wrap" role="group" aria-label="Making the clip" tabindex="-1">
           <div class="progress-row"><span id="revealStatus"></span><button type="button" id="revealCancelBtn" class="linkbtn">Cancel</button></div>
           <progress id="revealProgress" max="100" value="0" aria-labelledby="revealStatus"></progress>
         </div>
