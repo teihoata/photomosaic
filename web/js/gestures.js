@@ -17,6 +17,7 @@ export function attachGestures(el, { pan, zoom, tap, end, plainWheel = false }) 
   const pointers = new Map();
   let travelled = 0;
   let multi = false;
+  let tapped = false;
   const box = () => el.getBoundingClientRect();
   const spread = () => {
     const [a, b] = [...pointers.values()];
@@ -26,6 +27,7 @@ export function attachGestures(el, { pan, zoom, tap, end, plainWheel = false }) 
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     if (pointers.size === 0) {
+      tapped = false;
       travelled = 0;
       multi = false;
     } else {
@@ -56,11 +58,16 @@ export function attachGestures(el, { pan, zoom, tap, end, plainWheel = false }) 
   const finish = (e, cancelled) => {
     if (!pointers.delete(e.pointerId) || pointers.size) return;
     const r = box();
-    if (!cancelled && !multi && travelled <= SLOP) tap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    tapped = !cancelled && !multi && travelled <= SLOP;
+    if (tapped) tap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     else end();
   };
   el.addEventListener("pointerup", (e) => finish(e, false));
   el.addEventListener("pointercancel", (e) => finish(e, true));
+
+  // After a finger's tap the browser sends a mouse click to whatever is under the
+  // finger by then: a button in the card the tap just opened. Stop that click.
+  el.addEventListener("touchend", (e) => tapped && e.cancelable && e.preventDefault());
 
   // Two fingers are always ours: without this the page scrolls while pinching.
   el.addEventListener("touchmove", (e) => e.touches.length > 1 && e.preventDefault(), { passive: false });
