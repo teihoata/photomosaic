@@ -1794,7 +1794,11 @@ function wireViewer() {
   els.closeCardBtn.addEventListener("click", () => els.tileCard.close());
   els.tileCard.addEventListener("click", (e) => e.target === els.tileCard && els.tileCard.close());
   els.tileCard.addEventListener("close", () => {
-    els.previewCanvas.focus({ preventScroll: true });
+    // The browser hands focus back to the opener itself. Only put it on the
+    // preview if focus was left on the closed card or nowhere, never pull it
+    // away from another control the person has moved to since.
+    const at = document.activeElement;
+    if (!at || at === document.body || els.tileCard.contains(at)) els.previewCanvas.focus({ preventScroll: true });
     redrawSoon();
   });
   new ResizeObserver(() => state.view.scale > 1 && redrawSoon()).observe(els.previewCanvas);
