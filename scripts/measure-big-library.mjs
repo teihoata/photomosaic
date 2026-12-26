@@ -6,6 +6,10 @@
  *   PLAYWRIGHT_MODULE=… node scripts/measure-big-library.mjs --library /tmp/library \
  *     --count 800 --as files|zip [--phone] [--web web] [--result out.json]
  *
+ * --same stops the page's clock and adds the photo key, bleed and crop marks, so
+ * that the fingerprints of every file (result.files, pdfs, explorable, gift) can
+ * be compared between two versions.
+ *
  * --steps cancel times Cancel part way through an import, in its own run.
  *
  * --phone is 390 × 844 with touch, a 4× slower main thread (workers aren't
@@ -26,7 +30,7 @@ import { PHONE_CANVAS_PIXELS } from "../web/js/print-size.js";
 const { values: args } = parseArgs({
   options: {
     library: { type: "string" }, count: { type: "string", default: "300" }, as: { type: "string", default: "files" },
-    phone: { type: "boolean", default: false }, web: { type: "string", default: "web" }, result: { type: "string" },
+    phone: { type: "boolean", default: false }, same: { type: "boolean", default: false }, web: { type: "string", default: "web" }, result: { type: "string" },
     steps: { type: "string", default: "import,match,export,pdf,explorable,gift,carry" },
   },
 });
@@ -35,7 +39,7 @@ const HOUR = 3_600_000;
 const count = Number(args.count);
 const steps = new Set(args.steps.split(","));
 const available = () => Number(fs.readFileSync("/proc/meminfo", "utf8").match(/MemAvailable:\s+(\d+)/)[1]) * 1024;
-if (available() < 8 * 1024 ** 3) throw new Error(`Only ${(available() / 1024 ** 3).toFixed(1)} GB of memory is available; not starting.`);
+if (count >= 300 && available() < 8 * 1024 ** 3) throw new Error(`Only ${(available() / 1024 ** 3).toFixed(1)} GB of memory is available; not starting.`);
 
 const manifest = JSON.parse(fs.readFileSync(path.join(args.library, "manifest.json"), "utf8"));
 const picked = manifest.slice(0, count);
@@ -84,6 +88,11 @@ const session = await browser.newBrowserCDPSession();
 const context = await browser.newContext(args.phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 800 } });
 context.setDefaultTimeout(HOUR);
 await context.addInitScript(watchPage);
+if (args.same) {
+  // PDFs carry the date and a random ID.
+  await context.clock.setFixedTime(new Date("2026-01-01T00:00:00Z"));
+  await context.addInitScript(() => (Math.random = () => 0.5));
+}
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
@@ -195,6 +204,10 @@ try {
   }
   if (steps.has("pdf")) {
     await measure("pdf", async () => {
+      if (args.same) {
+        await page.check("#keyCheck");
+        await page.check("#bleedCheck");
+      }
       await page.click("#pdfBtn");
       await page.waitForSelector("#pdfLinks a");
     });
