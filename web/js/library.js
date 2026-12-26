@@ -160,6 +160,8 @@ export function unopenedNote(names) {
   if (!names.length) return "";
   const shown = names.slice(0, 3).join(", ");
   const more = names.length > 3 ? ` and ${(names.length - 3).toLocaleString("en-NZ")} more` : "";
-  const [what, them] = names.length === 1 ? ["1 file couldn't be opened as a photo", "It may be"] : [`${names.length.toLocaleString("en-NZ")} files couldn't be opened as photos`, "They may be"];
-  return `${what}: ${shown}${more}. ${them} damaged or not really a photo.`;
+  const [what, why] = names.length === 1
+    ? ["1 file couldn't be opened as a photo", "It may be damaged or not really a photo."]
+    : [`${names.length.toLocaleString("en-NZ")} files couldn't be opened as photos`, "They may be damaged or not really photos."];
+  return `${what}: ${shown}${more}. ${why}`;
 }

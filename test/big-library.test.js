@@ -69,5 +69,5 @@ test("files that didn't open are named, a few at most", () => {
   assert.equal(unopenedNote([]), "");
   assert.equal(unopenedNote(["a.jpg"]), "1 file couldn't be opened as a photo: a.jpg. It may be damaged or not really a photo.");
   assert.equal(unopenedNote(["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]),
-    "5 files couldn't be opened as photos: a.jpg, b.jpg, c.jpg and 2 more. They may be damaged or not really a photo.");
+    "5 files couldn't be opened as photos: a.jpg, b.jpg, c.jpg and 2 more. They may be damaged or not really photos.");
 });
