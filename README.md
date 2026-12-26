@@ -138,6 +138,13 @@ npm install --prefix ~/playwright playwright@1.66.1
 PLAYWRIGHT_MODULE=~/playwright/node_modules/playwright npm test
 ```
 
+**Big libraries** are measured by hand, not on GitHub. The first script draws 1,500 pictures (about 2 GB, none of them real photos) and their ZIPs; the second puts them through the studio in Chromium and notes time, stalls and memory. Delete the folder when you're done.
+
+```bash
+node scripts/make-test-library.mjs --out /tmp/library --count 1500 --zips 300,800,1500
+PLAYWRIGHT_MODULE=~/playwright/node_modules/playwright node scripts/measure-big-library.mjs --library /tmp/library --count 1500 --as files
+```
+
 GitHub runs all of these on every pull request and every push to `main` (`.github/workflows/test.yml`), and there a skipped test fails the run. When `test/browser.js` exists, it also runs the browser tests in Firefox and WebKit, which you can do yourself with `BROWSER=firefox` or `BROWSER=webkit` after installing that browser.
 
 ## Shared-album proxy

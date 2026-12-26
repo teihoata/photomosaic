@@ -5,6 +5,7 @@
  */
 import { announcer } from "./a11y.js";
 import { yieldToBrowser } from "./imaging.js";
+import { timeLeft } from "./library.js";
 import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import { nearestShown } from "./tiling.js";
 import { hiddenTiles } from "./shape-paint.js";
@@ -158,7 +159,9 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
       { photos: photos.length, fixedBytes: 2.2 * 1024 * 1024 + fontCss(font).length + scene.tiling.count * 20 });
     if (!plan.fits) throw new Error("That's too many different photos to open reliably on a phone. Choose fewer tiles and try again.");
     const stored = [];
+    const started = performance.now();
     for (const [n, tile] of tiles.entries()) {
+      signal.throwIfAborted(); // Cancel answers after this photo, not ten on
       const photo = { thumb: await dataUri(await shrink(tile.blob, plan.side, plan.q)) };
       if (featured.has(n)) {
         try {
@@ -168,7 +171,10 @@ export function createGiftDialog(els, getScene, getLinks = () => null) {
         }
       }
       stored.push(photo);
-      if (n % 10 === 9) await step(`Adding photo ${n + 1} of ${tiles.length}…`, 35 + (n / tiles.length) * 60);
+      if (n % 10 === 9) {
+        const left = timeLeft(n + 1, tiles.length, performance.now() - started);
+        await step(`Adding photo ${n + 1} of ${tiles.length}…${left ? ` ${left}` : ""}`, 35 + (n / tiles.length) * 60);
+      }
     }
     await step("Wrapping it…", 97);
     const manifest = buildManifest({

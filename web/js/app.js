@@ -17,7 +17,8 @@ import { readZipEntries } from "./zip.js";
 import { makeDemoData, makeDemoPortrait } from "./demo.js";
 import { createBuildStudio } from "./build-ui.js";
 import {
-  DEFAULT_GROUP, basename, dedupeTiles, findGroupNames, isHeic, isImageItem, isZipItem, runPool,
+  DECODE_PIXELS, DECODE_PIXELS_TOUCH, DEFAULT_GROUP, basename, createBudget, dedupeTiles, findGroupNames,
+  imagePixels, isHeic, isImageItem, isZipItem, runPool, timeLeft, unopenedNote,
 } from "./library.js";
 import {
   PRESETS, DEFAULT_PRESET, PHONE_CANVAS_PIXELS, atDpi, fitDpi, gridFor, hasOrientation, resolveSize,
@@ -914,24 +915,35 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
   let failed = 0;
   let heic = 0;
   let firstError = null;
+  const unopened = [];
+  const started = performance.now();
+  // Full-size photos are big once decoded, so bigger ones take turns.
+  const decoding = createBudget(window.matchMedia("(pointer: coarse)").matches ? DECODE_PIXELS_TOUCH : DECODE_PIXELS);
   const tick = (done) => {
     if (signal.aborted) return;
-    showPrep(`${verb} ${num(done)} of ${num(total)}${failed ? ` · ${num(failed)} failed` : ""}`, (done / total) * 100);
+    const left = timeLeft(done, total, performance.now() - started);
+    showPrep(`${verb} ${num(done)} of ${num(total)}${failed ? ` · ${num(failed)} failed` : ""}${left ? ` · ${left}` : ""}`, (done / total) * 100);
   };
   tick(0);
   const prepared = await runPool(
     items,
     concurrency,
     async (item, i) => {
-      const decoded = await decodeImage(await item.load());
-      try {
-        const name = item.album ? "" : basename(item.path);
-        // The original, where it is a file still to hand, gives the explorable file sharper large copies.
-        const source = item.album ? null : item.load;
-        return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i], name, album: Boolean(item.album), source };
-      } finally {
-        decoded.close();
-      }
+      const blob = await item.load();
+      const prepare = async () => {
+        signal.throwIfAborted(); // don't decode one that was only waiting its turn
+        const decoded = await decodeImage(blob);
+        try {
+          const name = item.album ? "" : basename(item.path);
+          // The original, where it is a file still to hand, gives the explorable file sharper large copies.
+          const source = item.album ? null : item.load;
+          return { ...(await prepareTileImage(decoded, TILE_PREP_PX)), group: groups[i], name, album: Boolean(item.album), source };
+        } finally {
+          decoded.close();
+        }
+      };
+      // Album photos arrive already small.
+      return item.album ? prepare() : decoding(await imagePixels(blob), prepare);
     },
     {
       signal,
@@ -940,6 +952,7 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
         failed++;
         firstError ??= err;
         if (isHeic(item.path)) heic++;
+        else if (!item.album) unopened.push(basename(item.path));
       },
     }
   );
@@ -956,7 +969,7 @@ async function indexItems(items, { signal, verb, concurrency = 4 }) {
   saving.forgotten = false;
   recomputeGroups();
   invalidateOutputs();
-  return { added: accepted.length, duplicates: duplicates.length, failed, heic, firstError };
+  return { added: accepted.length, duplicates: duplicates.length, failed, heic, unopened, firstError };
 }
 
 function finishImport(result, { skipped = 0, notes = [] } = {}) {
@@ -964,6 +977,7 @@ function finishImport(result, { skipped = 0, notes = [] } = {}) {
   if (result.heic) {
     notes.push(`${plural(result.heic, "HEIC photo")} couldn't be opened by this browser. Use Safari, or import them with a Google Photos link.`);
   }
+  if (result.unopened.length) notes.push(unopenedNote(result.unopened));
   if (result.added === 0 && result.duplicates > 0) notes.push("All of those photos were already here.");
   els.importNote.textContent = notes.join(" ");
   els.importNote.hidden = notes.length === 0;

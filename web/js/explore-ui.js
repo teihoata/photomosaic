@@ -4,6 +4,7 @@
  */
 import { announcer } from "./a11y.js";
 import { yieldToBrowser } from "./imaging.js";
+import { timeLeft } from "./library.js";
 import { dataUri, largeCopy, loadFontData, loadScript, renderPictures, shrink } from "./explore-build.js";
 import {
   EXPLORE_MODULES, MAX_FILE_BYTES, QUALITIES, buildHtml, buildManifest, dedupeAssigned, fitQuality, fontCss,
@@ -135,7 +136,9 @@ export function createExploreDialog(els, getScene) {
       const { photos, cells } = dedupeAssigned(scene.assigned);
       const stored = [];
       let sharp = 0;
+      const started = performance.now();
       for (const [n, i] of photos.entries()) {
+        controller.signal.throwIfAborted(); // Cancel answers after this photo, not ten on
         const tile = scene.tiles[i];
         const photo = { thumb: await dataUri(await shrink(tile.blob, plan.side, plan.q)) };
         if (plan.large && tile.source) {
@@ -147,7 +150,10 @@ export function createExploreDialog(els, getScene) {
           }
         }
         stored.push(photo);
-        if (n % 10 === 9) await step(`Adding photo ${n + 1} of ${photos.length}…`, 35 + (n / photos.length) * 60);
+        if (n % 10 === 9) {
+          const left = timeLeft(n + 1, photos.length, performance.now() - started);
+          await step(`Adding photo ${n + 1} of ${photos.length}…${left ? ` ${left}` : ""}`, 35 + (n / photos.length) * 60);
+        }
       }
       await step("Writing the file…", 97);
       const manifest = buildManifest({
